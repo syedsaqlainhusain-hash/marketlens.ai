@@ -2,9 +2,12 @@ import type { NextConfig } from "next";
 
 // The browser talks to Binance's public market-data endpoints directly; nothing
 // else leaves the page. 'wasm-unsafe-eval' lets onnxruntime-web compile its WASM.
+// React's development build needs eval() for its debugging tools; production never does.
+const dev = process.env.NODE_ENV === "development";
+
 const csp = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+  `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${dev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "connect-src 'self' https://data-api.binance.vision wss://data-stream.binance.vision",
