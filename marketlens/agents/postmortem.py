@@ -51,6 +51,7 @@ class PMState(TypedDict, total=False):
     winners: list[dict]
     reviews: list[dict]
     stats: dict
+    totals: dict
     proposals: list[int]
     report: str
 
@@ -68,7 +69,12 @@ def collect_node(state: PMState, config: RunnableConfig) -> dict:
     losers = t[t["pnl"] < 0].sort_values("pnl").head(state.get("max_losers", 12))
     winners = t[t["pnl"] > 0].sample(n=min(len(t[t["pnl"] > 0]), max(len(losers), 1)), random_state=0) \
         if (t["pnl"] > 0).any() else t.head(0)
-    return {"losers": losers.to_dict("records"), "winners": winners.to_dict("records")}
+    lose_all = t[t["pnl"] < 0]
+    totals = {"n_trades": int(len(t)), "n_losers": int(len(lose_all)),
+              "gross": float(t["pnl_gross"].sum()), "fees": float(t["fees"].sum()),
+              # over ALL losers: the worst ones are directional misses by construction
+              "cost_driven_share": float((lose_all["pnl_gross"] > 0).mean()) if len(lose_all) else 0.0}
+    return {"losers": losers.to_dict("records"), "winners": winners.to_dict("records"), "totals": totals}
 
 
 def inspect_node(state: PMState, config: RunnableConfig) -> dict:
@@ -180,12 +186,16 @@ def suggest_node(state: PMState, config: RunnableConfig) -> dict:
                 cfg, "postmortem", f"Oversample training clips containing {label} (2x)",
                 {"type": "config", "set": {f"train.oversample_events.{ev}": 2.0}},
                 f"{r['losers']:.0%} of losing trades had {label} in the frame vs {r['winners']:.0%} of winners."))
-    if s["cost_driven_losses"] >= 0.4:
+    tot = state.get("totals", {})
+    costs_dominate = tot.get("gross", 0) > 0 and tot.get("fees", 0) >= tot.get("gross", 0)
+    if tot.get("cost_driven_share", 0) >= 0.3 or costs_dominate:
         new_edge = round(float(get(cfg, "backtest.entry_edge", 0.2)) + 0.05, 2)
         pids.append(approvals.propose(
-            cfg, "postmortem", f"Raise entry edge threshold to {new_edge}",
+            cfg, "postmortem", f"Raise entry edge threshold to {new_edge} (trade less, only high conviction)",
             {"type": "config", "set": {"backtest.entry_edge": new_edge}},
-            f"{s['cost_driven_losses']:.0%} of losers were right on direction but lost to fees and slippage."))
+            f"Across all {tot.get('n_trades')} trades, gross PnL {tot.get('gross', 0):.2f} vs fees "
+            f"{tot.get('fees', 0):.2f}; {tot.get('cost_driven_share', 0):.0%} of losing trades called the direction "
+            "right but lost to fees and slippage."))
     for reg, n in s["loser_regimes"].items():
         wn = s["winner_regimes"].get(reg, 0)
         if n >= 4 and n >= 3 * max(wn, 1) and reg not in get(cfg, "regime.disable_in", []):
@@ -198,7 +208,8 @@ def suggest_node(state: PMState, config: RunnableConfig) -> dict:
              "| event in frame | losers | winners |", "|---|---:|---:|"]
     for k, v in s["event_rate"].items():
         lines.append(f"| {k} | {v['losers']:.0%} | {v['winners']:.0%} |")
-    lines += ["", f"Losses driven by costs (right direction, net loss): {s['cost_driven_losses']:.0%}",
+    lines += ["", f"All trades: gross {tot.get('gross', 0):.2f}, fees {tot.get('fees', 0):.2f}; losers that were "
+              f"right on direction but lost to costs: {tot.get('cost_driven_share', 0):.0%}",
               f"Loser patterns: {s['patterns']}", "", "## Losing trades", ""]
     for r in L:
         lines.append(f"- `{Path(r['png']).name}` {r['side']} pnl {r['pnl']:.2f} | moved {r['fwd_move_bps']:.1f} bps | "
