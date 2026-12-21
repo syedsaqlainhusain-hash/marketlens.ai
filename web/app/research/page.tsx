@@ -1,0 +1,202 @@
+import type { Metadata } from "next";
+import EquityChart, { type Series } from "@/components/EquityChart";
+import data from "@/public/data/research.json";
+
+export const metadata: Metadata = { title: "Research · MarketLens.ai" };
+
+// Fixed colour per model (reference palette slots 1-3), never by rank.
+const COLOR: Record<string, string> = { convlstm: "#257de0", deeplob: "#f47230", vit: "#00b894" };
+
+type Num = number | null | undefined;
+const f2 = (v: Num) => (v === null || v === undefined ? "–" : v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const pct = (v: Num) => (v === null || v === undefined ? "–" : `${Math.round(v * 100)}%`);
+const sign = (v: Num) => (v === null || v === undefined ? "" : v < 0 ? "neg" : "pos");
+
+type Research = {
+  generated: string;
+  llm: string;
+  models: {
+    run: string; arch: string; name: string;
+    test: { accuracy: Num; majority_baseline: Num; macro_f1: Num };
+    backtest: { trades: Num; gross_pnl: Num; fees: Num; net_pnl: Num; avg_gross_bps: Num; avg_cost_bps: Num };
+    equity: [number, number][];
+  }[];
+  redteam: null | {
+    run: string; passed: boolean;
+    failed: { scenario: string; check: string; detail: unknown }[];
+    results: { scenario: string; trades: Num; net_pnl: Num; max_drawdown: Num; win_rate: Num; regime_skips: Num; error?: string | null }[];
+  };
+  postmortem: null | {
+    run: string;
+    event_rates: Record<string, { losers: number; winners: number }>;
+    cards: { img: string; side: string; pnl: number; move_bps: number; regime: string; source: string;
+             review: { what_happened?: string; likely_cause?: string; pattern?: string } }[];
+  };
+  proposals: { id: number; status: string; source: string; title: string; rationale: string }[];
+  frames: { src: string; title: string; note: string }[];
+};
+
+export default function ResearchPage() {
+  const d = data as unknown as Research;
+  const series: Series[] = d.models
+    .filter((m) => m.equity.length)
+    .map((m) => ({ key: m.arch, name: m.name, color: COLOR[m.arch] ?? "#666", points: m.equity }));
+  const best = [...d.models].sort((a, b) => (b.backtest.gross_pnl ?? -1e9) - (a.backtest.gross_pnl ?? -1e9))[0];
+  const reviewer: Record<string, string> = {
+    "llm-vision": `${d.llm} looked at the frame`, llm: `${d.llm} (text only)`, rules: "rule-based fallback",
+  };
+
+  return (
+    <>
+      <h1>Research</h1>
+      <p className="lede">
+        How the vision models did, how the Red Team agent tried to break them, and what the Post-mortem agent found in
+        the frames behind losing trades. Snapshot exported {d.generated.slice(0, 10)}.
+      </p>
+
+      <h2>Liquidity events, labelled by computer vision</h2>
+      <div className="frames">
+        {d.frames.map((fr) => (
+          <figure key={fr.src}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={fr.src} alt={fr.title} loading="lazy" />
+            <figcaption><b>{fr.title}</b><br /><span className="muted">{fr.note}</span></figcaption>
+          </figure>
+        ))}
+      </div>
+
+      <h2>Does seeing the whole book help?</h2>
+      <p className="sub">
+        Three models trained on the same 8-hour synthetic market with labelled spoofing, absorption and liquidity
+        vacuums, scored on an untouched, time-ordered test split. Backtests charge taker fees on both sides and walk
+        the recorded book.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Model</th><th className="n">Test accuracy</th><th className="n">Majority baseline</th>
+            <th className="n">Macro F1</th><th className="n">Trades</th><th className="n">Gross PnL</th>
+            <th className="n">Fees</th><th className="n">Net PnL</th>
+          </tr>
+        </thead>
+        <tbody>
+          {d.models.map((m) => (
+            <tr key={m.run}>
+              <td><span className="sw" style={{ background: COLOR[m.arch] ?? "#666" }} />{m.name}</td>
+              <td className="n">{pct(m.test.accuracy)}</td>
+              <td className="n">{pct(m.test.majority_baseline)}</td>
+              <td className="n">{f2(m.test.macro_f1)}</td>
+              <td className="n">{m.backtest.trades ?? "–"}</td>
+              <td className="n">{f2(m.backtest.gross_pnl)}</td>
+              <td className="n">{f2(m.backtest.fees)}</td>
+              <td className={`n ${sign(m.backtest.net_pnl)}`}>{f2(m.backtest.net_pnl)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {series.length > 0 && <EquityChart series={series} yLabel="PnL after fees (USDT)" />}
+      {best && (
+        <div className="callout">
+          <b>The honest result.</b> The best model made {f2(best.backtest.avg_gross_bps)} bps per trade before costs,
+          but fees and slippage cost {f2(best.backtest.avg_cost_bps)} bps per trade, so every model lost money overall.
+          Short-horizon edges usually die on costs. MarketLens.ai measures this up front, and the Red Team will not
+          promote a model that loses money after costs.
+        </div>
+      )}
+
+      {d.redteam && (
+        <>
+          <h2>Red Team: trying to break the model</h2>
+          <p className="sub">
+            Flash crash, pump, a storm of fake spoof walls, choppy and illiquid markets, and the worst hour of real
+            recorded data. Pass or fail is decided by code, not by the LLM.
+          </p>
+          <p>
+            Model under test: <b>{d.redteam.run}</b>
+            <span className={`badge ${d.redteam.passed ? "pass" : "fail"}`}>
+              {d.redteam.passed ? "✔ PASS: promotion proposed" : "✖ FAIL: promotion refused"}
+            </span>
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Scenario</th><th className="n">Trades</th><th className="n">Net PnL</th>
+                <th className="n">Max drawdown</th><th className="n">Win rate</th><th className="n">Regime skips</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.redteam.results.filter((r) => !r.error).map((r) => (
+                <tr key={r.scenario}>
+                  <td>{r.scenario.replaceAll("_", " ")}</td>
+                  <td className="n">{r.trades ?? "–"}</td>
+                  <td className={`n ${sign(r.net_pnl)}`}>{f2(r.net_pnl)}</td>
+                  <td className="n">{f2(r.max_drawdown)}</td>
+                  <td className="n">{pct(r.win_rate)}</td>
+                  <td className="n">{r.regime_skips ?? "–"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {d.redteam.failed.length > 0 && (
+            <p className="small">
+              <b>Failed:</b>{" "}
+              {d.redteam.failed.map((c) => `${c.scenario}: ${c.check} (got ${String(c.detail)})`).join("; ")}
+            </p>
+          )}
+        </>
+      )}
+
+      {d.postmortem && (
+        <>
+          <h2>Post-mortem: why did it lose?</h2>
+          <p className="sub">
+            For each losing trade the Post-mortem agent rebuilds the exact frame the model saw, marks liquidity events
+            with computer vision, and has a local vision LLM explain the loss. Small models can sound sure and still be
+            wrong: these notes are leads for a human, not conclusions.
+          </p>
+          <table style={{ width: "auto", minWidth: 420 }}>
+            <thead><tr><th>Event in the frame</th><th className="n">Losing trades</th><th className="n">Winning trades</th></tr></thead>
+            <tbody>
+              {Object.entries(d.postmortem.event_rates).map(([k, v]) => (
+                <tr key={k}><td>{k}</td><td className="n">{pct(v.losers)}</td><td className="n">{pct(v.winners)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="grid" style={{ marginTop: 14 }}>
+            {d.postmortem.cards.map((c) => (
+              <figure key={c.img}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={c.img} alt={`Frame behind a losing ${c.side} trade`} loading="lazy" />
+                <figcaption>
+                  <b>{c.side} · PnL {c.pnl >= 0 ? "+" : ""}{c.pnl.toFixed(2)} · price moved {c.move_bps >= 0 ? "+" : ""}{c.move_bps.toFixed(1)} bps</b>
+                  <br />
+                  {c.review.pattern && <span className="tag">{c.review.pattern}</span>}
+                  {c.review.what_happened}
+                  <br />
+                  <span className="small muted">{c.review.likely_cause} Reviewed by: {reviewer[c.source] ?? c.source}.</span>
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </>
+      )}
+
+      <h2>What the agents asked for</h2>
+      <p className="sub">Agents can only propose. Nothing changes until a human approves it.</p>
+      <ul className="plain">
+        {d.proposals.map((p) => (
+          <li key={p.id}>
+            <span className="tag">{p.status}</span> <b>#{p.id}</b> from the {p.source} agent: {p.title}
+            <br />
+            <span className="small muted">{p.rationale}</span>
+          </li>
+        ))}
+      </ul>
+
+      <div className="callout">
+        <b>Caveats.</b> The synthetic market exists to test the pipeline end to end; its edge is planted and says
+        nothing about real markets. Results on real data need weeks of recordings.
+      </div>
+    </>
+  );
+}
