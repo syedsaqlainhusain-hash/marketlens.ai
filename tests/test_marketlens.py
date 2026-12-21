@@ -225,3 +225,33 @@ def test_llm_sends_key_only_when_set(cfg, monkeypatch):
     assert LLM(cfg).headers == {}
     monkeypatch.setenv("MARKETLENS_LLM_KEY", "test-key")
     assert LLM(cfg).headers == {"Authorization": "Bearer test-key"}
+
+
+def test_maker_fill_needs_trade_through(sim):
+    from marketlens.backtest.engine import maker_fill
+    b = sim.book
+    i0 = 200
+    bid = float(b.top_bid_px[i0, 0])
+    j = maker_fill(b, i0, 1, bid, timeout=600)
+    if j is not None:  # filled only once the best bid went strictly below our buy limit
+        assert b.top_bid_px[j, 0] < bid
+        assert all(b.top_bid_px[k, 0] >= bid for k in range(i0 + 1, j))
+    # a buy limit far below the market never fills within the timeout
+    assert maker_fill(b, i0, 1, bid * 0.5, timeout=60) is None
+
+
+def test_maker_execution_charges_maker_fees_and_reports_fills(sim, cfg):
+    b = sim.book
+    idx = np.arange(400, len(b) - 100, 5)
+    fwd = b.mid[idx + 30] / b.mid[idx] - 1
+    oracle = np.zeros((len(idx), 3))
+    oracle[fwd > 0, 2] = 1
+    oracle[fwd <= 0, 0] = 1
+    c = deep_merge(cfg, {"risk": {"max_daily_loss": 1e9, "max_trades_per_hour": 10_000},
+                         "backtest": {"execution": "maker", "maker_fee_bps": 2.0}})
+    m = run_backtest(c, b, idx, oracle).metrics
+    assert m["execution"] == "maker" and m["maker_posted"] > 0
+    assert 0.0 <= m["maker_fill_rate"] <= 1.0
+    assert m["net_pnl"] == pytest.approx(m["gross_pnl"] - m["fees"], rel=1e-6)
+    # cheaper than taker on every fill: at most 2 bps (maker) + 5 bps (taker fallback) per round trip
+    assert m["avg_cost_bps"] <= 7.0 + 1e-6
