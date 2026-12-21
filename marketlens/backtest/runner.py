@@ -48,6 +48,8 @@ def evaluate(cfg: dict, run_dir: str | Path, book: Book, trades: Trades, t_from:
 
 
 def backtest_run(cfg: dict, run_dir: str | Path, dataset: str | Path | None = None) -> dict:
+    """Results go to run_dir/backtest, or run_dir/backtest_maker for limit-order execution,
+    so a maker what-if never overwrites the main (taker) results."""
     run_dir = Path(run_dir)
     _, ckpt = load_run(run_dir)
     ds = Path(dataset) if dataset else Path(ckpt["dataset"])
@@ -56,7 +58,7 @@ def backtest_run(cfg: dict, run_dir: str | Path, dataset: str | Path | None = No
     # on the training dataset, only the untouched test split counts
     res, _, idx, probs = evaluate(cfg, run_dir, book, trades, t_from=ckpt["ts_test_start"] if same else None,
                                   label=ds.name)
-    out = run_dir / "backtest"
+    out = run_dir / ("backtest_maker" if res.metrics.get("execution") == "maker" else "backtest")
     out.mkdir(exist_ok=True)
     res.trades.to_parquet(out / "trades.parquet")
     res.equity.to_parquet(out / "equity.parquet")
