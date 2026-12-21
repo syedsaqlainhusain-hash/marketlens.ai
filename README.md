@@ -34,7 +34,9 @@ marketlens/
   agents/approvals.py       SQLite approval queue, ntfy push, config overrides, model promotion
   agents/llm.py             OpenAI-compatible client for Ollama / vLLM / llama.cpp, with deterministic fallbacks
   live/paper.py             live paper-trading loop
-dashboard/app.py            Streamlit dashboard
+  web_export.py             ONNX export of the best heatmap model + research data for the web app
+dashboard/app.py            Streamlit dashboard (private: has the approve buttons)
+web/                        public Next.js app for Vercel: live heatmap + in-browser model, research page
 tests/                      pytest suite
 ```
 
@@ -67,22 +69,34 @@ python -m marketlens paper --minutes 60                   # live paper trading w
 python -m marketlens kill on                              # manual kill switch (also in the dashboard)
 ```
 
-## Public showcase site (Vercel)
+## Public web app (Vercel)
 
-The Streamlit dashboard needs a long-running server, so it cannot run on Vercel. Instead,
-`export-site` writes a static, read-only snapshot of real pipeline outputs (frames, model comparison,
-equity curves, Red Team verdict, Post-mortem reviews) to `site/`. It has no controls, so publishing it
-cannot approve anything.
+The Streamlit dashboard needs a long-running server and can approve changes, so it stays private.
+The public site is the Next.js app in `web/`, and it needs no server of its own:
+
+- **Live**: each visitor's browser opens Binance's public market-data WebSocket, builds the same
+  64 s heatmap clip as the Python code, draws it, finds pulled/absorbed walls, and runs the ConvLSTM
+  with ONNX Runtime Web (WASM). Every prediction is scored 30 s later against the real price.
+  No API keys, no account, no orders.
+- **Research**: model comparison, equity curves, Red Team verdict, Post-mortem frames and pending
+  proposals, exported from your local runs.
+
+`web/tests/check-port.ts` checks that the TypeScript clip builder, detector and ONNX model match
+the Python/PyTorch originals on an exported fixture.
 
 ```powershell
-python -m marketlens export-site          # regenerate site/ after new runs
-python -m http.server -d site 8000        # preview at http://localhost:8000
-git add site; git commit -m "Update showcase"; git push
+python -m marketlens export-web           # after new runs: web/public/models + data + img
+cd web
+npm install
+npm run check                             # TypeScript port == Python
+npm run dev                               # http://localhost:3000
+git add web; git commit -m "Update web snapshot"; git push
 ```
 
-Deploy once: on vercel.com choose **Add New → Project**, import this GitHub repo, keep the settings
-(`vercel.json` serves `site/` with no build step) and press **Deploy**. Every push to `main` then
-redeploys. Or, from this folder: `npx vercel` (preview) and `npx vercel --prod`.
+Deploy once: on vercel.com choose **Add New → Project**, import this GitHub repo, set
+**Root Directory** to `web` (the Next.js preset is detected) and press **Deploy**. Every push to
+`main` then redeploys. Needs Node 20+. The page's CSP only allows connections to
+`data-api.binance.vision` and `data-stream.binance.vision`.
 
 ## Local LLM (optional, recommended)
 
