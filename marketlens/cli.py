@@ -5,7 +5,8 @@
   python -m marketlens events   --data DIR                detect pulled / absorbed walls
   python -m marketlens render   --data DIR --index I      render one heatmap frame to PNG
   python -m marketlens train    --data DIR --arch A       train deeplob | convlstm | vit
-  python -m marketlens backtest --run RUN [--data DIR]    backtest on the untouched test split
+  python -m marketlens backtest --run RUN [--data DIR] [--execution maker]
+                                                          backtest on the untouched test split
   python -m marketlens compare                            table of all runs
   python -m marketlens redteam  --run RUN                 stress-test a model (Red Team agent)
   python -m marketlens postmortem --run RUN               review losing trades (Post-mortem agent)
@@ -25,7 +26,7 @@ import logging
 import sys
 from pathlib import Path
 
-from .config import get, load_config, resolve
+from .config import deep_merge, get, load_config, resolve
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -116,10 +117,14 @@ def cmd_train(cfg, a):
 
 def cmd_backtest(cfg, a):
     from .backtest.runner import backtest_run
+    if a.execution:
+        cfg = deep_merge(cfg, {"backtest": {"execution": a.execution}})
     m = backtest_run(cfg, _run_dir(cfg, a.run), a.data)
-    keys = ["trades", "net_pnl", "gross_pnl", "fees", "win_rate", "avg_gross_bps", "avg_cost_bps", "avg_net_bps",
-            "max_drawdown", "sharpe_per_trade", "regime_skips", "risk_rejections", "test_split_only"]
-    print(json.dumps({k: m[k] for k in keys}, indent=2))
+    keys = ["execution", "trades", "net_pnl", "gross_pnl", "fees", "win_rate", "avg_gross_bps", "avg_cost_bps",
+            "avg_net_bps", "max_drawdown", "sharpe_per_trade", "regime_skips", "risk_rejections", "test_split_only",
+            "maker_posted", "maker_unfilled", "exit_taker_fallbacks", "maker_fill_rate"]
+    m = {k: m[k] for k in keys if k in m}
+    print(json.dumps(m, indent=2))
 
 
 def cmd_compare(cfg, a):
@@ -253,6 +258,7 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("train"); s.add_argument("--data", required=True); s.add_argument("--arch")
     s.add_argument("--name"); s.add_argument("--epochs", type=int)
     s = sub.add_parser("backtest"); s.add_argument("--run", default="latest"); s.add_argument("--data")
+    s.add_argument("--execution", choices=["taker", "maker"], help="override backtest.execution for this run")
     sub.add_parser("compare")
     s = sub.add_parser("redteam"); s.add_argument("--run", default="latest")
     s = sub.add_parser("postmortem"); s.add_argument("--run", default="latest"); s.add_argument("--max-losers", type=int, default=12)
