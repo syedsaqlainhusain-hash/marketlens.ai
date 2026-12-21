@@ -1,0 +1,206 @@
+from __future__ import annotations
+
+import numpy as np
+import pytest
+import torch
+
+from marketlens.agents import approvals
+from marketlens.agents.trading import CycleContext, PaperBroker, build_graph, run_cycle
+from marketlens.backtest.engine import run_backtest, taker_fill
+from marketlens.config import deep_merge, load_config
+from marketlens.data import store, synthetic
+from marketlens.models import nets
+from marketlens.models.dataset import chrono_split, make_labels
+from marketlens.regime import classify, regime_metrics
+from marketlens.risk.rules import OrderIntent, RiskEngine, RiskLimits
+from marketlens.vision.events import detect_in_clip, detect_walls
+from marketlens.vision.heatmap import ClipBuilder, render
+
+
+@pytest.fixture(scope="module")
+def sim():
+    return synthetic.simulate(synthetic.make_params("baseline", hours=1.0, seed=11))
+
+
+@pytest.fixture()
+def cfg(tmp_path):
+    c = load_config(overrides=None)
+    c["db_path"] = str(tmp_path / "t.sqlite")
+    c["runs_dir"] = str(tmp_path / "runs")
+    c["risk"]["kill_switch_file"] = str(tmp_path / "KILL")
+    c["llm"]["enabled"] = False
+    return c
+
+
+# ---------------------------------------------------------------- data
+def test_parquet_roundtrip(sim, tmp_path):
+    synthetic.save(sim, tmp_path / "ds")
+    b = store.load_book(tmp_path / "ds")
+    t = store.load_trades(tmp_path / "ds")
+    assert np.allclose(b.mid, sim.book.mid)
+    assert b.bid_bins.shape == sim.book.bid_bins.shape
+    assert len(t) == len(sim.trades)
+    assert store.dataset_summary(tmp_path / "ds")["snapshots"] == len(sim.book)
+
+
+def test_nice_bin_size():
+    assert store.nice_bin_size(100_000, 1.0) == 10.0
+    assert store.nice_bin_size(44_980, 1.0) == 4.5
+
+
+# ---------------------------------------------------------------- vision
+def test_clip_shapes(sim):
+    cb = ClipBuilder(sim.book, sim.trades)
+    i = 1000
+    assert cb.video(i).shape == (8, 4, 64, 8)
+    assert cb.lob_features(i).shape == (64, 40)
+    assert np.isfinite(cb.video(i)).all()
+    img = render(cb.raw_clip(i), cb.mid_rows(i), boxes=detect_in_clip(cb.raw_clip(i)))
+    assert img.ndim == 3 and img.dtype == np.uint8
+
+
+def test_clip_uses_no_future_data(sim):
+    cb = ClipBuilder(sim.book, sim.trades)
+    i = 1500
+    before = cb.raw_clip(i).copy()
+    b2 = sim.book.slice(0, i + 1)
+    cb2 = ClipBuilder(b2, sim.trades.between(-1, int(b2.ts[-1])))
+    assert np.allclose(before, cb2.raw_clip(i))
+
+
+def test_wall_detector_matches_ground_truth(sim):
+    ev = detect_walls(sim.book, sim.trades)
+    bs = sim.book.bin_size[0]
+    spoofs = [e for e in sim.events if e["kind"] == "spoof"]
+    hits = sum(any(abs(d.price - g["price"]) <= bs * 1.01 and abs(d.ts_end - g["ts_end"]) <= 5000
+                   and d.kind == "pulled" for d in ev) for g in spoofs)
+    assert spoofs and hits / len(spoofs) >= 0.7
+
+
+# ---------------------------------------------------------------- models / labels
+@pytest.mark.parametrize("arch", ["deeplob", "convlstm", "vit"])
+def test_models_forward(arch, cfg):
+    m = nets.build(arch, cfg)
+    x = torch.randn(4, 64, 40) if m.input_kind == "lob" else torch.randn(4, 8, 4, 64, 8)
+    assert m(x).shape == (4, 3)
+
+
+def test_chrono_split_has_no_overlap():
+    idx = np.arange(100, 5000, 2)
+    tr, va, te = chrono_split(idx, 0.2, 0.2, purge=94)
+    assert tr.max() < va.min() - 94 and va.max() < te.min() - 94
+
+
+def test_labels():
+    assert make_labels(np.array([-5.0, 0.0, 5.0]), 3.0).tolist() == [0, 1, 2]
+
+
+# ---------------------------------------------------------------- risk
+def limits(tmp_path, **kw):
+    base = dict(max_position=0.02, max_daily_loss=50.0, max_trades_per_hour=3, max_spread_bps=5.0,
+                max_data_age_s=5.0, kill_switch_file=str(tmp_path / "KILL"))
+    return RiskLimits(**{**base, **kw})
+
+
+def test_risk_position_limit_clips_and_blocks(tmp_path):
+    r = RiskEngine(limits(tmp_path))
+    d = r.check(OrderIntent(1, 0.05), 0, 1.0)
+    assert d.approved and d.qty == pytest.approx(0.02)
+    r.on_fill(0, 0.02)
+    d = r.check(OrderIntent(1, 0.01), 1, 1.0)
+    assert not d.approved and "position_limit" in d.reasons
+
+
+def test_risk_closing_always_allowed_even_when_killed(tmp_path):
+    r = RiskEngine(limits(tmp_path))
+    r.on_fill(0, 0.02)
+    (tmp_path / "KILL").write_text("x")
+    r.trip("manual")
+    assert not r.check(OrderIntent(1, 0.01), 1, 1.0).approved
+    d = r.check(OrderIntent(-1, 0.05), 1, 99.0, data_age_s=99)
+    assert d.approved and d.closing and d.qty == pytest.approx(0.02)
+
+
+def test_risk_daily_loss_trips_and_resets_next_day(tmp_path):
+    r = RiskEngine(limits(tmp_path))
+    r.roll_day(0)
+    assert r.mark(-60.0)
+    assert not r.check(OrderIntent(1, 0.01), 10, 1.0).approved
+    r.mark(0.0)
+    r.roll_day(86_400_000 + 5)
+    assert r.check(OrderIntent(1, 0.01), 86_400_000 + 10, 1.0).approved
+
+
+def test_risk_spread_stale_and_rate(tmp_path):
+    r = RiskEngine(limits(tmp_path))
+    assert "spread_too_wide" in r.check(OrderIntent(1, 0.01), 0, 9.0).reasons
+    assert "stale_data" in r.check(OrderIntent(1, 0.01), 0, 1.0, data_age_s=10).reasons
+    for k in range(3):
+        r.on_fill(k, 0.001)
+        r.on_fill(k, -0.001)  # exits do not count toward the rate limit
+    assert "trade_rate_limit" in r.check(OrderIntent(1, 0.001), 10, 1.0).reasons
+    assert r.check(OrderIntent(1, 0.001), 3_600_000 + 10, 1.0).approved
+
+
+# ---------------------------------------------------------------- backtest
+def test_taker_fill_walks_book(sim):
+    b = sim.book
+    px = taker_fill(b, 100, 1, 1e-6)
+    assert px == pytest.approx(b.top_ask_px[100, 0])
+    big = taker_fill(b, 100, 1, float(b.top_ask_sz[100].sum()) * 2)
+    assert big > b.top_ask_px[100, -1]
+
+
+def test_backtest_costs_are_charged(sim, cfg):
+    b = sim.book
+    idx = np.arange(400, len(b) - 100, 5)
+    fwd = b.mid[idx + 30] / b.mid[idx] - 1
+    oracle = np.zeros((len(idx), 3))
+    oracle[fwd > 0, 2] = 1
+    oracle[fwd <= 0, 0] = 1
+    c = deep_merge(cfg, {"risk": {"max_daily_loss": 1e9, "max_trades_per_hour": 10_000}})
+    res = run_backtest(c, b, idx, oracle)
+    m = res.metrics
+    assert m["trades"] > 10 and m["gross_pnl"] > 0
+    assert m["net_pnl"] == pytest.approx(m["gross_pnl"] - m["fees"], rel=1e-6)
+    assert (res.trades["qty"] <= c["risk"]["max_position"] + 1e-12).all()
+
+
+def test_regime_flags_crash():
+    res = synthetic.simulate(synthetic.make_params("flash_crash", hours=0.5, seed=1))
+    k = int(0.5 * len(res.book)) + 20
+    assert classify(regime_metrics(res.book.mid[k - 300:k + 1]), load_config(overrides=None)) == "news"
+
+
+# ---------------------------------------------------------------- approvals & agents
+def test_proposals_need_approval(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr(approvals, "OVERRIDES", tmp_path / "overrides.yaml")
+    pid = approvals.propose(cfg, "test", "raise edge", {"type": "config", "set": {"backtest.entry_edge": 0.3}}, "why")
+    assert not (tmp_path / "overrides.yaml").exists()
+    approvals.decide(cfg, pid, True)
+    assert "entry_edge: 0.3" in (tmp_path / "overrides.yaml").read_text()
+    with pytest.raises(ValueError):
+        approvals.decide(cfg, pid, False)
+    with pytest.raises(ValueError):
+        approvals.propose(cfg, "test", "bad", {"type": "config", "set": {"exchange": "x"}}, "why")
+
+
+def test_trading_graph_cycle(cfg, sim):
+    b = sim.book
+    risk = RiskEngine(RiskLimits.from_cfg(cfg))
+    ctx = CycleContext(cfg, risk, PaperBroker(5.0))
+    g = build_graph()
+    lv = {"ask_px": b.top_ask_px[500], "ask_sz": b.top_ask_sz[500], "bid_px": b.top_bid_px[500],
+          "bid_sz": b.top_bid_sz[500]}
+    ctx.update(b.mid[200:500], np.array([0.05, 0.15, 0.80]), lv)
+    out = run_cycle(g, ctx, int(b.ts[500]), float(b.mid[500]), 0.5, 0.0)
+    assert out["fill"]["side"] == 1 and ctx.broker.position == pytest.approx(0.01)
+    # still inside the hold window: no new order
+    out = run_cycle(g, ctx, int(b.ts[505]), float(b.mid[505]), 0.5, 0.0)
+    assert out.get("intent") is None
+    # after the hold window the position is closed
+    out = run_cycle(g, ctx, int(b.ts[500]) + 31_000, float(b.mid[531]), 0.5, 0.0)
+    assert out["fill"]["reason"] == "time" and ctx.broker.position == 0.0
+    # spread too wide: blocked by hard rules, never executed
+    out = run_cycle(g, ctx, int(b.ts[600]), float(b.mid[600]), 50.0, 0.0)
+    assert out["decision"]["approved"] is False and "fill" not in out
