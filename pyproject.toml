@@ -1,0 +1,39 @@
+[project]
+name = "marketlens-ai"
+version = "0.1.0"
+description = "Trading from a video of the order book: vision models for signal, local LLM agents for oversight."
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+  "torch>=2.4",
+  "numpy",
+  "pandas",
+  "pyarrow",
+  "duckdb",
+  "ccxt",
+  "truststore",
+  "langgraph",
+  "pydantic>=2",
+  "httpx",
+  "pyyaml",
+  "opencv-python-headless",
+  "streamlit",
+  "plotly",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+marketlens = "marketlens.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["marketlens*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

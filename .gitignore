@@ -1,0 +1,18 @@
+# secrets
+.env
+.env.*
+*.pem
+*.key
+
+# environment / caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# local data, models and state (recorded order books can be GBs)
+/data/
+/runs/
+*.sqlite
+config.overrides.yaml
+*.log

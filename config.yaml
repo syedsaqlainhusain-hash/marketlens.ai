@@ -1,0 +1,89 @@
+# MarketLens.ai configuration.
+# Approved proposals from the agents are written to config.overrides.yaml,
+# which is merged on top of this file. Never edit overrides by hand while
+# a proposal is pending.
+
+exchange: binance          # any ccxt.pro exchange id: binance, bybit, okx, kraken ...
+symbol: BTC/USDT
+data_dir: data
+runs_dir: runs
+db_path: data/marketlens.sqlite
+
+recorder:
+  book_limit: 1000         # depth requested from the exchange per side
+  snapshot_interval_s: 1.0 # one heatmap column per second
+  flush_every: 600         # snapshots per Parquet file (10 min)
+  bin_bps: 1.0             # price bin width in basis points of the starting mid
+  n_bins: 128              # bins stored per snapshot (centred on mid)
+
+heatmap:
+  levels: 64               # price bins in the model's view (centred on mid)
+  frame_width: 8           # snapshots per video frame
+  frames: 8                # frames per clip -> 64 s of history at 1 s snapshots
+
+lob:
+  depth: 10                # DeepLOB uses the top 10 levels per side
+  window: 64               # snapshots of history for DeepLOB
+
+labels:
+  horizon: 30              # snapshots ahead (30 s at 1 s snapshots)
+  threshold_bps: 3.0       # |move| below this is "flat"
+
+model:
+  arch: convlstm           # deeplob | convlstm | vit
+  hidden: 32
+
+train:
+  epochs: 12
+  batch_size: 128
+  lr: 0.001
+  weight_decay: 0.0001
+  val_frac: 0.2            # chronological: last 20% is validation
+  test_frac: 0.2           # and the 20% after that is the untouched backtest set
+  stride: 2                # sample every Nth snapshot
+  patience: 3
+  seed: 7
+  max_threads: 8
+
+backtest:
+  fee_bps: 5.0             # taker fee per side (Binance USD-M futures taker ~ 5 bps)
+  latency_snapshots: 1     # order reaches the book one snapshot after the decision
+  order_size: 0.01         # base units per trade (0.01 BTC)
+  entry_edge: 0.20         # require p(up) - p(down) above this to go long (and vice versa)
+  min_confidence: 0.45     # and the winning class probability above this
+  hold: 30                 # snapshots to hold (matches label horizon)
+  decision_every: 5        # snapshots between decisions
+  allow_short: true
+
+risk:                      # HARD RULES. The LLM can explain these, never change them at runtime.
+  max_position: 0.02       # absolute base units
+  max_daily_loss: 50.0     # quote currency; breaching it trips the kill switch
+  max_trades_per_hour: 40
+  max_spread_bps: 5.0
+  max_data_age_s: 5.0
+  kill_switch_file: data/KILL   # create this file to halt all new entries
+
+regime:
+  lookback: 300            # snapshots used to classify the regime
+  trend_ratio: 0.35        # |net move| / path length above this = trending
+  news_vol_mult: 2.0       # last-30 s RMS vol above this multiple of the earlier RMS vol = news-driven
+  shock_z: 4.0             # ...or a last-30 s net move this many baseline sigmas = news-driven
+  disable_in: [news]       # regimes in which the model is switched off
+  llm_refresh_s: 120       # how often the regime agent asks the LLM in paper mode
+
+llm:
+  enabled: true
+  base_url: http://localhost:11434/v1   # Ollama; vLLM / llama.cpp server expose the same API
+  model: qwen3:4b                       # fits a 16 GB laptop on CPU
+  vision_model: qwen2.5vl:3b            # optional, used by the post-mortem agent to look at frames
+  timeout_s: 120
+  temperature: 0.2
+
+redteam:
+  hours_per_scenario: 1.0
+  max_drawdown: 60.0       # quote currency per scenario
+  min_baseline_trades: 5
+
+notify:
+  ntfy_url: ""             # e.g. http://localhost:8080 (self-hosted ntfy). Empty = off.
+  ntfy_topic: marketlens

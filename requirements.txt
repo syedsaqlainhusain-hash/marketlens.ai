@@ -1,0 +1,15 @@
+# Install torch first (CPU build): pip install torch --index-url https://download.pytorch.org/whl/cpu
+numpy
+pandas
+pyarrow
+duckdb
+ccxt
+truststore
+langgraph
+pydantic>=2
+httpx
+pyyaml
+opencv-python-headless
+streamlit
+plotly
+pytest
