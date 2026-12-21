@@ -1,0 +1,27 @@
+{
+  "run_id": "demo_convlstm",
+  "arch": "convlstm",
+  "frames": 8,
+  "frame_width": 8,
+  "levels": 64,
+  "channels": [
+    "bid",
+    "ask",
+    "taker_buy",
+    "taker_sell"
+  ],
+  "bin_bps": 1.0,
+  "snapshot_interval_s": 1.0,
+  "labels": [
+    "down",
+    "flat",
+    "up"
+  ],
+  "horizon_s": 30,
+  "threshold_bps": 3.0,
+  "entry_edge": 0.2,
+  "trained_on": "synthetic",
+  "test_accuracy": 0.479094,
+  "onnx_max_abs_err": 0.0,
+  "bytes": 448891
+}
