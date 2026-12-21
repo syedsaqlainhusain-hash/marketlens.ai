@@ -23,7 +23,23 @@ def deep_merge(base: dict, extra: dict) -> dict:
     return out
 
 
+def load_dotenv(path: Path | None = None) -> None:
+    """Read KEY=VALUE lines from the gitignored .env into os.environ (real env vars win)."""
+    path = path or ROOT / ".env"
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k, v = k.strip().removeprefix("export ").strip(), v.strip().strip('"').strip("'")
+        if k and k not in os.environ:
+            os.environ[k] = v
+
+
 def load_config(path: str | Path | None = None, overrides: str | Path | None = OVERRIDES) -> dict:
+    load_dotenv()
     path = Path(path) if path else DEFAULT_CONFIG
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
@@ -32,6 +48,7 @@ def load_config(path: str | Path | None = None, overrides: str | Path | None = O
             cfg = deep_merge(cfg, yaml.safe_load(f) or {})
     # deployment-level settings (docker-compose), never trading parameters
     for env, key in (("MARKETLENS_LLM_URL", "llm.base_url"), ("MARKETLENS_LLM_MODEL", "llm.model"),
+                     ("MARKETLENS_LLM_VISION_MODEL", "llm.vision_model"),
                      ("MARKETLENS_NTFY_URL", "notify.ntfy_url"), ("MARKETLENS_EXCHANGE", "exchange"),
                      ("MARKETLENS_SYMBOL", "symbol")):
         if os.environ.get(env):
