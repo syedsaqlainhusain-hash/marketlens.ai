@@ -23,8 +23,9 @@ import pandas as pd
 import torch
 
 from .agents import approvals
-from .backtest.runner import list_runs
-from .config import ROOT, get, resolve
+from .backtest.engine import run_backtest
+from .backtest.runner import effective_cfg, list_runs
+from .config import ROOT, deep_merge, get, resolve
 from .data.store import load_book, load_trades
 from .models.train import load_run, make_builder
 from .vision.events import detect_in_clip
@@ -150,6 +151,36 @@ def _frames(cfg: dict, img: Path) -> list[dict]:
     return out
 
 
+FEE_LEVELS = [0.0, 1.0, 2.0, 5.0, 7.5, 10.0]  # taker bps per side; 5 = Binance futures taker, 10 = spot
+
+
+def cost_scenarios(cfg: dict, run_dir: Path) -> dict | None:
+    """What-if: replay the saved test-split signals under other fee levels (market orders),
+    plus the limit-order (maker) backtest if `backtest --execution maker` was run.
+    Nothing is retrained; only execution costs change."""
+    sig = run_dir / "backtest" / "signals.npz"
+    if not sig.exists():
+        return None
+    _, ckpt = load_run(run_dir)
+    eff = effective_cfg(cfg, ckpt)
+    book = load_book(Path(ckpt["dataset"]))
+    z = np.load(sig)
+    keep = ("trades", "gross_pnl", "fees", "net_pnl", "win_rate", "avg_gross_bps")
+    taker = []
+    for f in FEE_LEVELS:
+        m = run_backtest(deep_merge(eff, {"backtest": {"fee_bps": f, "execution": "taker"}}), book, z["idx"],
+                         z["probs"]).metrics
+        taker.append({"fee_bps": f, **{k: m[k] for k in keep}})
+    mk = _json(run_dir / "backtest_maker" / "metrics.json")
+    maker = ({"fee_bps": mk.get("maker_fee_bps", get(cfg, "backtest.maker_fee_bps", 2.0)),
+              "fill_rate": mk.get("maker_fill_rate"), **{k: mk.get(k) for k in keep}} if mk else None)
+    # break-even taker fee per side: gross is fee-independent only while risk limits do not bind,
+    # so read it off the replay at zero fee
+    g0, f5 = taker[0]["gross_pnl"], next(t for t in taker if t["fee_bps"] == 5.0)["fees"]
+    breakeven = g0 / (f5 / 5.0) if f5 > 0 and g0 > 0 else 0.0
+    return {"taker": taker, "maker": maker, "breakeven_fee_bps": breakeven}
+
+
 def export_research(cfg: dict, out_data: Path, img: Path) -> dict:
     runs = list_runs(cfg)
     order = {"convlstm": 0, "deeplob": 1, "vit": 2}
@@ -168,7 +199,7 @@ def export_research(cfg: dict, out_data: Path, img: Path) -> dict:
                        "backtest": {k: bt.get(k) for k in ("trades", "gross_pnl", "fees", "net_pnl", "win_rate",
                                                          "avg_gross_bps", "avg_cost_bps", "avg_net_bps",
                                                          "max_drawdown")},
-                       "equity": eq})
+                       "equity": eq, "costs": cost_scenarios(cfg, rd)})
     redteam = None
     rt_runs = [r for r in runs if (r / "redteam.json").exists()]
     if rt_runs:
