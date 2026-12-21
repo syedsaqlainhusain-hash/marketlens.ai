@@ -74,9 +74,10 @@ regime:
 llm:
   enabled: true
   base_url: http://localhost:11434/v1   # Ollama; vLLM / llama.cpp server expose the same API
-  model: qwen3:4b                       # fits a 16 GB laptop on CPU
-  vision_model: qwen2.5vl:3b            # optional, used by the post-mortem agent to look at frames
-  timeout_s: 120
+  model: qwen3.5:4b                     # Apache 2.0, ~3 GB at Q4, fits a 16 GB laptop on CPU
+  vision_model: qwen3.5:4b              # same model: Qwen3.5 reads images (post-mortem frame review)
+  reasoning_effort: none                # thinking off: minutes -> seconds per call on CPU
+  timeout_s: 300
   temperature: 0.2
 
 redteam:

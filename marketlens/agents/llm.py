@@ -32,6 +32,8 @@ class LLM:
         self.vision_model = get(cfg, "llm.vision_model") or None
         self.timeout = float(get(cfg, "llm.timeout_s", 120))
         self.temperature = float(get(cfg, "llm.temperature", 0.2))
+        # "none" switches off thinking on hybrid models (Qwen3.5 etc.): much faster on CPU
+        self.reasoning_effort = get(cfg, "llm.reasoning_effort") or None
         self._models: set[str] | None = None
         self._checked = 0.0
 
@@ -85,8 +87,13 @@ class LLM:
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}]}
         if json_mode:
             body["response_format"] = {"type": "json_object"}
+        if self.reasoning_effort:
+            body["reasoning_effort"] = self.reasoning_effort
         try:
             r = httpx.post(f"{self.base_url}/chat/completions", json=body, timeout=self.timeout)
+            if r.status_code == 400 and "reasoning_effort" in body:  # server without the option
+                body.pop("reasoning_effort")
+                r = httpx.post(f"{self.base_url}/chat/completions", json=body, timeout=self.timeout)
             r.raise_for_status()
             text = r.json()["choices"][0]["message"]["content"] or ""
             return _THINK.sub("", text).strip()
