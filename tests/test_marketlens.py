@@ -204,3 +204,24 @@ def test_trading_graph_cycle(cfg, sim):
     # spread too wide: blocked by hard rules, never executed
     out = run_cycle(g, ctx, int(b.ts[600]), float(b.mid[600]), 50.0, 0.0)
     assert out["decision"]["approved"] is False and "fill" not in out
+
+
+def test_dotenv_loads_without_overriding_real_env(tmp_path, monkeypatch):
+    from marketlens.config import load_dotenv
+    env = tmp_path / ".env"
+    env.write_text('# comment\nML_TEST_A="from-file"\nexport ML_TEST_B=file\nML_TEST_C=\n', encoding="utf-8")
+    monkeypatch.delenv("ML_TEST_A", raising=False)
+    monkeypatch.setenv("ML_TEST_B", "real")
+    load_dotenv(env)
+    import os
+    assert os.environ["ML_TEST_A"] == "from-file"
+    assert os.environ["ML_TEST_B"] == "real"  # a real env var always wins
+    monkeypatch.delenv("ML_TEST_A"); monkeypatch.delenv("ML_TEST_C", raising=False)
+
+
+def test_llm_sends_key_only_when_set(cfg, monkeypatch):
+    from marketlens.agents.llm import LLM
+    monkeypatch.delenv("MARKETLENS_LLM_KEY", raising=False)
+    assert LLM(cfg).headers == {}
+    monkeypatch.setenv("MARKETLENS_LLM_KEY", "test-key")
+    assert LLM(cfg).headers == {"Authorization": "Bearer test-key"}
