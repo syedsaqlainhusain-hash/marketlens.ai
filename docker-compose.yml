@@ -1,0 +1,42 @@
+# Whole stack, all open source. Works with Docker Engine or Podman (podman compose).
+#   docker compose up -d                      recorder + dashboard + ollama + ntfy
+#   docker compose exec ollama ollama pull qwen3:4b
+#   docker compose --profile paper up -d paper   paper trading with the promoted model
+services:
+  recorder:
+    build: .
+    command: python -m marketlens record
+    restart: unless-stopped
+    volumes: ["./:/app"]   # code, config, data and runs shared with the host
+
+  dashboard:
+    build: .
+    command: streamlit run dashboard/app.py --server.address 0.0.0.0 --server.port 8501
+    ports: ["8501:8501"]
+    environment:
+      MARKETLENS_LLM_URL: http://ollama:11434/v1
+      MARKETLENS_NTFY_URL: http://ntfy:80
+    volumes: ["./:/app"]   # code, config, data and runs shared with the host
+
+  paper:
+    build: .
+    profiles: [paper]
+    command: python -m marketlens paper
+    restart: unless-stopped
+    environment:
+      MARKETLENS_LLM_URL: http://ollama:11434/v1
+      MARKETLENS_NTFY_URL: http://ntfy:80
+    volumes: ["./:/app"]   # code, config, data and runs shared with the host
+
+  ollama:            # MIT
+    image: ollama/ollama:latest
+    volumes: [ollama:/root/.ollama]
+    ports: ["11434:11434"]
+
+  ntfy:              # Apache 2.0 / GPLv2: push approval requests to your phone
+    image: binwiederhier/ntfy:latest
+    command: serve
+    ports: ["8080:80"]
+
+volumes:
+  ollama:
