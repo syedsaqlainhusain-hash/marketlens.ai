@@ -67,6 +67,23 @@ python -m marketlens paper --minutes 60                   # live paper trading w
 python -m marketlens kill on                              # manual kill switch (also in the dashboard)
 ```
 
+## Public showcase site (Vercel)
+
+The Streamlit dashboard needs a long-running server, so it cannot run on Vercel. Instead,
+`export-site` writes a static, read-only snapshot of real pipeline outputs (frames, model comparison,
+equity curves, Red Team verdict, Post-mortem reviews) to `site/`. It has no controls, so publishing it
+cannot approve anything.
+
+```powershell
+python -m marketlens export-site          # regenerate site/ after new runs
+python -m http.server -d site 8000        # preview at http://localhost:8000
+git add site; git commit -m "Update showcase"; git push
+```
+
+Deploy once: on vercel.com choose **Add New → Project**, import this GitHub repo, keep the settings
+(`vercel.json` serves `site/` with no build step) and press **Deploy**. Every push to `main` then
+redeploys. Or, from this folder: `npx vercel` (preview) and `npx vercel --prod`.
+
 ## Local LLM (optional, recommended)
 
 The agents work without an LLM: each has a deterministic fallback. With one, the Regime agent can relabel
@@ -77,8 +94,7 @@ This laptop has 15 GB RAM and no discrete GPU, so use small models on CPU:
 
 ```powershell
 winget install Ollama.Ollama
-ollama pull qwen3:4b          # agents (Apache 2.0)
-ollama pull qwen2.5vl:3b      # post-mortem frame review (vision)
+ollama pull qwen3.5:4b        # agents + frame review: reads images (Apache 2.0)
 python -m marketlens llm      # check
 ```
 
