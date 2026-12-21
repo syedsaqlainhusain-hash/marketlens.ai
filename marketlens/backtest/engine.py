@@ -4,7 +4,10 @@
 * Orders reach the book `latency_snapshots` later and fill as taker by walking
   the recorded top-of-book levels (VWAP), so spread, depth and latency drift
   are all paid.
-* Taker fee on both sides.
+* Taker fee on both sides, or (execution: maker) limit orders at the touch
+  that fill only once price trades THROUGH their level, so every maker fill
+  carries the adverse move that real limit orders suffer. Unfilled entries are
+  cancelled; unfilled exits cross the spread as taker.
 * Every order goes through the same hard-coded RiskEngine used in paper trading.
 
 For queue-position-aware fills on L3 data, port the strategy to hftbacktest
@@ -69,6 +72,20 @@ def taker_fill(book: Book, i: int, side: int, qty: float) -> float:
     return cost / qty
 
 
+def maker_fill(book: Book, i0: int, side: int, limit_px: float, timeout: int) -> int | None:
+    """First snapshot after i0 at which a resting limit order at limit_px is
+    certainly filled: the market traded through the level (best bid below a
+    buy, best ask above a sell). Conservative: being at the level is not enough,
+    because we would be at the back of the queue. None if it never happens."""
+    n = len(book)
+    for j in range(i0 + 1, min(i0 + timeout, n - 1) + 1):
+        if side > 0 and book.top_bid_px[j][0] < limit_px:
+            return j
+        if side < 0 and book.top_ask_px[j][0] > limit_px:
+            return j
+    return None
+
+
 @dataclass
 class BacktestResult:
     trades: pd.DataFrame
@@ -87,6 +104,11 @@ def run_backtest(cfg: dict, book: Book, idx: np.ndarray, probs: np.ndarray, labe
     every = int(get(cfg, "backtest.decision_every", 5))
     allow_short = bool(get(cfg, "backtest.allow_short", True))
     lookback = int(get(cfg, "regime.lookback", 300))
+    maker = str(get(cfg, "backtest.execution", "taker")) == "maker"
+    maker_fee = float(get(cfg, "backtest.maker_fee_bps", 2.0)) / 1e4
+    timeout = int(get(cfg, "backtest.maker_timeout", 10))
+    stats = {"maker_posted": 0, "maker_unfilled": 0, "exit_taker_fallbacks": 0}
+    blocked_until = -1  # a maker exit is still working: no new entries before it fills
 
     risk = RiskEngine(RiskLimits.from_cfg(cfg), check_kill_file=False)
     p_at = {int(i): p for i, p in zip(idx, probs)}
@@ -105,11 +127,26 @@ def run_backtest(cfg: dict, book: Book, idx: np.ndarray, probs: np.ndarray, labe
     regime_cache = ("choppy", -10**9)
 
     def close(i_dec: int, reason: str):
-        nonlocal pos, realized
+        nonlocal pos, realized, blocked_until
         i_fill = min(i_dec + lat, n - 1)
-        px = taker_fill(book, i_fill, -pos["side"], pos["qty"])
+        exit_rate = fee
+        if maker and reason in ("time", "signal_flip"):
+            # rest a limit at the touch on our side of the book; cross the spread if it does not fill in time
+            lim = float(book.top_ask_px[i_fill][0] if pos["side"] > 0 else book.top_bid_px[i_fill][0])
+            stats["maker_posted"] += 1
+            j = maker_fill(book, i_fill, -pos["side"], lim, timeout)
+            if j is not None:
+                i_fill, px, exit_rate = j, lim, maker_fee
+            else:
+                stats["exit_taker_fallbacks"] += 1
+                i_fill = min(i_fill + timeout, n - 1)
+                px = taker_fill(book, i_fill, -pos["side"], pos["qty"])
+                reason += "_taker"
+            blocked_until = i_fill
+        else:
+            px = taker_fill(book, i_fill, -pos["side"], pos["qty"])
         gross = pos["side"] * pos["qty"] * (px - pos["entry_px"])
-        fees = fee * pos["qty"] * (px + pos["entry_px"])
+        fees = pos["entry_fee"] * pos["qty"] * pos["entry_px"] + exit_rate * pos["qty"] * px
         pnl = gross - fees
         realized += pnl
         risk.on_fill(int(book.ts[i_fill]), -pos["side"] * pos["qty"], realized=pnl)
@@ -128,7 +165,7 @@ def run_backtest(cfg: dict, book: Book, idx: np.ndarray, probs: np.ndarray, labe
         ts = int(book.ts[i])
         risk.roll_day(ts)
         mid = float(book.mid[i])
-        if pos is not None:
+        if pos is not None and i >= pos["entry_i"]:
             unreal = pos["side"] * pos["qty"] * (mid - pos["entry_px"]) - fee * pos["qty"] * (mid + pos["entry_px"])
             tripped = risk.mark(unreal)
             p = p_at.get(i)
@@ -140,10 +177,10 @@ def run_backtest(cfg: dict, book: Book, idx: np.ndarray, probs: np.ndarray, labe
             elif opposite:
                 close(i, "signal_flip")
         if i % 30 == 0 or i == end:
-            unreal = 0.0 if pos is None else pos["side"] * pos["qty"] * (mid - pos["entry_px"])
+            unreal = 0.0 if pos is None or i < pos["entry_i"] else pos["side"] * pos["qty"] * (mid - pos["entry_px"])
             eq_ts.append(ts)
             eq_val.append(realized + unreal)
-        if pos is not None or i not in decision_set or i > int(idx[-1]):
+        if pos is not None or i <= blocked_until or i not in decision_set or i > int(idx[-1]):
             continue
         p = p_at[i]
         e = float(p[2] - p[0])
@@ -166,9 +203,21 @@ def run_backtest(cfg: dict, book: Book, idx: np.ndarray, probs: np.ndarray, labe
                 rejections[r] = rejections.get(r, 0) + 1
             continue
         i_fill = min(i + lat, n - 1)
-        px = taker_fill(book, i_fill, side, dec.qty)
+        entry_fee = fee
+        if maker:
+            # join the best bid (long) / best ask (short); cancel if not filled in time
+            lim = float(book.top_bid_px[i_fill][0] if side > 0 else book.top_ask_px[i_fill][0])
+            stats["maker_posted"] += 1
+            j = maker_fill(book, i_fill, side, lim, timeout)
+            if j is None:
+                stats["maker_unfilled"] += 1
+                blocked_until = min(i_fill + timeout, n - 1)
+                continue
+            i_fill, px, entry_fee = j, lim, maker_fee
+        else:
+            px = taker_fill(book, i_fill, side, dec.qty)
         risk.on_fill(int(book.ts[i_fill]), side * dec.qty)
-        pos = {"side": side, "qty": dec.qty, "decision_i": i, "entry_i": i_fill, "entry_px": px,
+        pos = {"side": side, "qty": dec.qty, "decision_i": i, "entry_i": i_fill, "entry_px": px, "entry_fee": entry_fee,
                "decision_mid": mid, "slip": float(side * (px - mid) / mid * 1e4), "p": p,
                "regime": regime_cache[0]}
     if pos is not None:
@@ -176,7 +225,13 @@ def run_backtest(cfg: dict, book: Book, idx: np.ndarray, probs: np.ndarray, labe
 
     tdf = pd.DataFrame([{**asdict(t), "pnl_bps": t.pnl_bps} for t in trades])
     edf = pd.DataFrame({"ts": eq_ts, "equity": eq_val})
-    return BacktestResult(tdf, edf, summarize(tdf, edf, rejections, regime_skips, label), rejections)
+    metrics = summarize(tdf, edf, rejections, regime_skips, label)
+    metrics["execution"] = "maker" if maker else "taker"
+    if maker:
+        posted = stats["maker_posted"]
+        metrics.update(stats, maker_fill_rate=(1 - (stats["maker_unfilled"] + stats["exit_taker_fallbacks"]) / posted)
+                       if posted else 0.0)
+    return BacktestResult(tdf, edf, metrics, rejections)
 
 
 def summarize(tdf: pd.DataFrame, edf: pd.DataFrame, rejections: dict, regime_skips: int, label: str = "") -> dict:
