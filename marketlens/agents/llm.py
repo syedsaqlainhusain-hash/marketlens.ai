@@ -1,5 +1,8 @@
-"""Client for a local, open-weight LLM over the OpenAI-compatible API that
-Ollama, vLLM and llama.cpp's server all expose. No paid APIs.
+"""Client for an open-weight LLM over the OpenAI-compatible API that Ollama,
+vLLM and llama.cpp's server expose locally, and that hosted free tiers (Groq,
+OpenRouter) expose too. A hosted API needs a key: it is read only from the
+MARKETLENS_LLM_KEY environment variable (or the gitignored .env), never from
+config files, so it cannot be committed.
 
 Every call can fail (server down, model missing, bad JSON); callers always
 have a deterministic fallback, so the system keeps working without an LLM.
@@ -9,6 +12,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import os
 import re
 import time
 from typing import TypeVar
@@ -34,6 +38,8 @@ class LLM:
         self.temperature = float(get(cfg, "llm.temperature", 0.2))
         # "none" switches off thinking on hybrid models (Qwen3.5 etc.): much faster on CPU
         self.reasoning_effort = get(cfg, "llm.reasoning_effort") or None
+        key = os.environ.get("MARKETLENS_LLM_KEY", "").strip()
+        self.headers = {"Authorization": f"Bearer {key}"} if key else {}
         self._models: set[str] | None = None
         self._checked = 0.0
 
@@ -44,7 +50,7 @@ class LLM:
         if self._models is not None and time.time() - self._checked < 60:
             return self._models
         try:
-            r = httpx.get(f"{self.base_url}/models", timeout=3)
+            r = httpx.get(f"{self.base_url}/models", headers=self.headers, timeout=5)
             r.raise_for_status()
             self._models = {m["id"] for m in r.json().get("data", [])}
         except Exception:
@@ -90,10 +96,12 @@ class LLM:
         if self.reasoning_effort:
             body["reasoning_effort"] = self.reasoning_effort
         try:
-            r = httpx.post(f"{self.base_url}/chat/completions", json=body, timeout=self.timeout)
+            r = httpx.post(f"{self.base_url}/chat/completions", json=body, headers=self.headers,
+                           timeout=self.timeout)
             if r.status_code == 400 and "reasoning_effort" in body:  # server without the option
                 body.pop("reasoning_effort")
-                r = httpx.post(f"{self.base_url}/chat/completions", json=body, timeout=self.timeout)
+                r = httpx.post(f"{self.base_url}/chat/completions", json=body, headers=self.headers,
+                               timeout=self.timeout)
             r.raise_for_status()
             text = r.json()["choices"][0]["message"]["content"] or ""
             return _THINK.sub("", text).strip()
