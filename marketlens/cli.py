@@ -14,7 +14,7 @@
   python -m marketlens paper    [--run RUN --minutes N]   live paper trading with the agent graph
   python -m marketlens kill on|off                        manual kill switch
   python -m marketlens llm                                check the local LLM server
-  python -m marketlens export-site [--out site]           static read-only showcase site (Vercel)
+  python -m marketlens export-web [--run RUN]             model (ONNX) + research data for the web app (Vercel)
   python -m marketlens demo                               synth -> train x3 -> backtest -> red team -> post-mortem
 """
 from __future__ import annotations
@@ -203,11 +203,11 @@ def cmd_llm(cfg, a):
               f"`ollama pull {llm.model}`" + (f" and `ollama pull {llm.vision_model}`" if llm.vision_model else ""))
 
 
-def cmd_export_site(cfg, a):
-    from .export_site import export_site
-    out = export_site(cfg, a.out)
-    n = len(list((out / "img").glob("*.png")))
-    print(f"static site written to {out} (index.html + {n} images). Preview: python -m http.server -d {out} 8000")
+def cmd_export_web(cfg, a):
+    from .web_export import export_web
+    r = export_web(cfg, a.run)
+    print(f"web/public updated: model {r['model']['run_id']} (ONNX), {r['models']} models in research.json, "
+          f"{r['images']} images.\nCheck the browser port: cd web; npm run check. Preview: npm run build; npm start")
 
 
 def cmd_demo(cfg, a):
@@ -263,7 +263,7 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("paper"); s.add_argument("--run"); s.add_argument("--minutes", type=float)
     s = sub.add_parser("kill"); s.add_argument("state", choices=["on", "off"])
     sub.add_parser("llm")
-    s = sub.add_parser("export-site"); s.add_argument("--out", default="site")
+    s = sub.add_parser("export-web"); s.add_argument("--run")
     s = sub.add_parser("demo"); s.add_argument("--hours", type=float, default=8.0); s.add_argument("--seed", type=int, default=0)
     s.add_argument("--epochs", type=int); s.add_argument("--archs", default="deeplob,convlstm,vit")
     s.add_argument("--fresh", action="store_true")
@@ -274,7 +274,7 @@ def main(argv: list[str] | None = None) -> None:
     handlers = {"record": cmd_record, "synth": cmd_synth, "events": cmd_events, "render": cmd_render,
                 "train": cmd_train, "backtest": cmd_backtest, "compare": cmd_compare, "redteam": cmd_redteam,
                 "postmortem": cmd_postmortem, "proposals": cmd_proposals, "paper": cmd_paper, "kill": cmd_kill,
-                "llm": cmd_llm, "demo": cmd_demo, "export-site": cmd_export_site,
+                "llm": cmd_llm, "demo": cmd_demo, "export-web": cmd_export_web,
                 "approve": lambda c, x: cmd_decide(c, x, True), "reject": lambda c, x: cmd_decide(c, x, False)}
     handlers[a.cmd](cfg, a)
 
