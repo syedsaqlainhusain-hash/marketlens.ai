@@ -1,0 +1,25 @@
+{
+  "name": "marketlens-web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "copy-ort": "node scripts/copy-ort.mjs",
+    "dev": "npm run copy-ort && next dev",
+    "build": "npm run copy-ort && next build",
+    "start": "next start",
+    "check": "tsx tests/check-port.ts"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "onnxruntime-web": "1.31.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "tsx": "^4.23.16",
+    "typescript": "~5.9.3"
+  }
+}
