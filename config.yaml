@@ -54,6 +54,11 @@ backtest:
   hold: 30                 # snapshots to hold (matches label horizon)
   decision_every: 5        # snapshots between decisions
   allow_short: true
+  execution: taker         # taker = market orders (default). maker = limit orders at the touch:
+                           # fill only when price trades THROUGH the level (adverse selection included),
+                           # unfilled entries are cancelled, unfilled exits fall back to taker.
+  maker_fee_bps: 2.0       # limit-order fee per side (Binance USD-M futures maker ~ 2 bps)
+  maker_timeout: 10        # snapshots a limit order waits before it is cancelled
 
 risk:                      # HARD RULES. The LLM can explain these, never change them at runtime.
   max_position: 0.02       # absolute base units
