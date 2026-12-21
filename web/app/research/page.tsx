@@ -12,6 +12,16 @@ const f2 = (v: Num) => (v === null || v === undefined ? "–" : v.toLocaleString
 const pct = (v: Num) => (v === null || v === undefined ? "–" : `${Math.round(v * 100)}%`);
 const sign = (v: Num) => (v === null || v === undefined ? "" : v < 0 ? "neg" : "pos");
 
+type CostRow = { fee_bps: number; trades: Num; gross_pnl: Num; fees: Num; net_pnl: Num; win_rate: Num };
+
+const FEE_NOTE: Record<number, string> = {
+  0: "no fees (not available anywhere)",
+  2: "the limit-order fee rate, but with market-order fills: too optimistic",
+  5: "≈ futures taker fee (used above)",
+  7.5: "≈ spot, fees paid in BNB",
+  10: "≈ spot taker fee",
+};
+
 type Research = {
   generated: string;
   llm: string;
@@ -20,6 +30,11 @@ type Research = {
     test: { accuracy: Num; majority_baseline: Num; macro_f1: Num };
     backtest: { trades: Num; gross_pnl: Num; fees: Num; net_pnl: Num; avg_gross_bps: Num; avg_cost_bps: Num };
     equity: [number, number][];
+    costs: null | {
+      taker: CostRow[];
+      maker: null | (CostRow & { fill_rate: Num });
+      breakeven_fee_bps: number;
+    };
   }[];
   redteam: null | {
     run: string; passed: boolean;
@@ -102,6 +117,65 @@ export default function ResearchPage() {
           Short-horizon edges usually die on costs. MarketLens.ai measures this up front, and the Red Team will not
           promote a model that loses money after costs.
         </div>
+      )}
+
+      {best?.costs && (
+        <>
+          <h2>Are the fees too high?</h2>
+          <p className="sub">
+            The fee is small, about 0.05% of each trade on the way in and again on the way out. The trouble is that
+            the move the model catches is just as small. Here is the {best.name} on the same test trades, replayed
+            with other fee levels. Only costs change, never the predictions.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Execution</th><th className="n">Fee per side</th><th className="n">Trades</th>
+                <th className="n">Gross PnL</th><th className="n">Fees</th><th className="n">Net PnL</th>
+              </tr>
+            </thead>
+            <tbody>
+              {best.costs.taker.map((r) => (
+                <tr key={r.fee_bps} style={r.fee_bps === 5 ? { fontWeight: 600 } : undefined}>
+                  <td>Market orders <span className="muted small">{FEE_NOTE[r.fee_bps] ?? ""}</span></td>
+                  <td className="n">{(r.fee_bps / 100).toFixed(3)}%</td>
+                  <td className="n">{r.trades ?? "–"}</td>
+                  <td className="n">{f2(r.gross_pnl)}</td>
+                  <td className="n">{f2(r.fees)}</td>
+                  <td className={`n ${sign(r.net_pnl)}`}>{f2(r.net_pnl)}</td>
+                </tr>
+              ))}
+              {best.costs.maker && (
+                <tr>
+                  <td>
+                    Limit orders{" "}
+                    <span className="muted small">
+                      filled {pct(best.costs.maker.fill_rate)} of the time; exits that do not fill become market orders
+                    </span>
+                  </td>
+                  <td className="n">{(best.costs.maker.fee_bps / 100).toFixed(3)}%</td>
+                  <td className="n">{best.costs.maker.trades ?? "–"}</td>
+                  <td className="n">{f2(best.costs.maker.gross_pnl)}</td>
+                  <td className="n">{f2(best.costs.maker.fees)}</td>
+                  <td className={`n ${sign(best.costs.maker.net_pnl)}`}>{f2(best.costs.maker.net_pnl)}</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          <p className="small muted">
+            At higher fees there are fewer trades: the hard-coded daily loss limit stops trading for the day.
+          </p>
+          <div className="callout">
+            <b>Break-even fee: about {(best.costs.breakeven_fee_bps / 100).toFixed(3)}% per side.</b> Below that the
+            model makes money; real market-order fees are higher. Limit orders pay less, but they only fill when the
+            price comes to you, which is usually when it is about to move against you, so the gross profit shrinks
+            too.{" "}
+            {best.costs.maker &&
+              (best.costs.maker.gross_pnl ?? 0) < (best.costs.taker.find((t) => t.fee_bps === 5)?.gross_pnl ?? 0) &&
+              `Here it fell from ${f2(best.costs.taker.find((t) => t.fee_bps === 5)?.gross_pnl)} to ${f2(best.costs.maker.gross_pnl)}.`}{" "}
+            The real fix is a bigger edge per trade, not a smaller fee.
+          </div>
+        </>
       )}
 
       {d.redteam && (
