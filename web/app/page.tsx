@@ -1,12 +1,12 @@
 import Link from "next/link";
-import LiveLens from "@/components/LiveLens";
+import LiveSection from "@/components/LiveSection";
 
 export default function Home() {
   return (
     <>
       <h1>Watch the order book like a video</h1>
       <p className="lede">
-        This is the live Bitcoin order book as a heatmap: every resting order is a streak of light, every trade a flash.
+        This is a live crypto order book as a heatmap: every resting order is a streak of light, every trade a flash.
         Computer vision spots walls that get pulled or absorbed, and a neural network reads the last 64 seconds to
         guess the next 30. All of it runs in your browser.
       </p>
@@ -18,7 +18,7 @@ export default function Home() {
       </div>
 
       <h2>Live</h2>
-      <LiveLens />
+      <LiveSection />
 
       <h2>How MarketLens.ai works</h2>
       <div className="steps">
