@@ -6,6 +6,7 @@ import { LiveBook, type Status } from "@/lib/binance";
 import { N_BINS, binLevels, midRows, niceBinSize, normalise, rawClip, softmax, toVideo, type Snap } from "@/lib/clip";
 import { detectInClip } from "@/lib/detect";
 import { drawClip } from "@/lib/render";
+import { findMarket, fmtPrice } from "@/lib/markets";
 
 type ModelSpec = {
   run_id: string;
@@ -26,7 +27,8 @@ const SCALE = 7;
 const LABELS = ["down", "flat", "up"] as const;
 const COLORS = ["var(--down)", "var(--flat)", "var(--up)"];
 
-export default function LiveLens() {
+export default function LiveLens({ symbol = "BTCUSDT" }: { symbol?: string }) {
+  const market = findMarket(symbol);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState<Status>("connecting");
   const [mid, setMid] = useState<number | null>(null);
@@ -49,7 +51,7 @@ export default function LiveLens() {
     let busy = false;
     const snaps: Snap[] = [];
     const preds: Pred[] = [];
-    const book = new LiveBook("BTCUSDT", (s) => alive && setStatus(s));
+    const book = new LiveBook(market.symbol, (s) => alive && setStatus(s));
 
     (async () => {
       try {
@@ -152,7 +154,7 @@ export default function LiveLens() {
       clearInterval(timer);
       book.stop();
     };
-  }, []);
+  }, [market.symbol]);
 
   const T = spec ? spec.frames * spec.frame_width : 64;
   const edge = probs ? probs[2] - probs[0] : 0;
@@ -164,9 +166,9 @@ export default function LiveLens() {
       <div className="statusbar">
         <span>
           <span className={`dot ${status === "live" ? "live" : status === "error" ? "error" : ""}`} />
-          Binance BTC/USDT · {status}
+          Binance {market.label} · {status}
         </span>
-        <span>Mid <b>{mid ? mid.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "–"}</b></span>
+        <span>Mid <b>{mid ? fmtPrice(mid) : "–"}</b></span>
         <span>Spread <b>{spread !== null ? `${spread.toFixed(3)} bps` : "–"}</b></span>
         <span>Price bin <b>{binSize ? `$${binSize}` : "–"}</b></span>
         <span className="muted small">Your browser connects to Binance directly. No account, no orders.</span>
@@ -228,9 +230,10 @@ export default function LiveLens() {
             </div>
             <p className="small muted" style={{ marginBottom: 0 }}>
               Each prediction is checked {spec?.horizon_s ?? 30} s later against the real price. Directional calls right:{" "}
-              {pct(score.callsCorrect, score.calls)} of {score.calls}. This demo model was trained only on synthetic data
-              (test accuracy {spec ? Math.round(spec.test_accuracy * 100) : "–"}% there), so expect it to be weak on the
-              real market. That&apos;s what this scorecard is for.
+              {pct(score.callsCorrect, score.calls)} of {score.calls}. This demo model was trained only on synthetic,
+              Bitcoin-like data (test accuracy {spec ? Math.round(spec.test_accuracy * 100) : "–"}% there), so expect it
+              to be weak on the real market{market.symbol !== "BTCUSDT" ? `, and weaker still on ${market.label}` : ""}.
+              That&apos;s what this scorecard is for.
             </p>
           </div>
 
@@ -245,7 +248,7 @@ export default function LiveLens() {
                 {events.map((e, i) => (
                   <li key={`${e.ts}-${i}`}>
                     <span className={`tag ${e.kind}`}>{e.kind}</span>
-                    {e.side} wall at ${e.price.toLocaleString(undefined, { maximumFractionDigits: 1 })}{" "}
+                    {e.side} wall at ${fmtPrice(e.price)}{" "}
                     <span className="muted">· {new Date(e.ts).toLocaleTimeString()}</span>
                   </li>
                 ))}
