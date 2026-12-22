@@ -187,7 +187,12 @@ export default function LiveLens({ symbol = "BTCUSDT" }: { symbol?: string }) {
             <canvas ref={canvas} width={T * SCALE} height={(spec?.levels ?? 64) * SCALE} aria-label="Live order-book heatmap" />
             {warm < T && (
               <div className="overlay">
-                {status === "live" ? `Recording the order book… ${warm}/${T} seconds` : `Connecting to Binance (${status})…`}
+                {status === "live"
+                  ? `Recording the order book… ${warm}/${T} seconds`
+                  : status === "error" || status === "reconnecting"
+                    ? "Can't reach Binance's public market data from this network right now. Some countries and " +
+                      "workplace networks block it. Retrying automatically…"
+                    : `Connecting to Binance (${status})…`}
               </div>
             )}
           </div>
