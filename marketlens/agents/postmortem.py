@@ -123,6 +123,7 @@ def inspect_node(state: PMState, config: RunnableConfig) -> dict:
                     source = "llm" if review else source
                 rec["review"] = review.model_dump() if review else _rule_review(rec)
                 rec["review_source"] = source
+                rec["reviewer_model"] = {"llm-vision": llm.vision_model, "llm": llm.model}.get(source)
             reviews.append(rec)
     return {"reviews": reviews}
 
