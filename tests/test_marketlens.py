@@ -307,3 +307,15 @@ def test_web_export_names_providers_without_leaking_keys(cfg, monkeypatch):
     assert info == {"text_model": "m1", "text_provider": "Groq", "vision_model": "m2", "vision_provider": "Gemini API"}
     dumped = json.dumps(info)
     assert "secret" not in dumped and "http" not in dumped
+
+
+def test_web_export_turns_llm_markdown_into_plain_lines(tmp_path):
+    from marketlens.web_export import _md_lines, postmortem_summary
+    md = "## Heading\n**Bold** start.\n\n*   first point\n- second `code`\n1. numbered\n"
+    assert _md_lines(md) == ["Bold start.", "- first point", "- second code", "- numbered"]
+    run = tmp_path / "run"
+    run.mkdir()
+    assert postmortem_summary(run) == []
+    (run / "postmortem.md").write_text("# PM\n## Summary\nCosts dominate.\n* trade less\n\nProposals filed for approval: [1]\n",
+                                       encoding="utf-8")
+    assert postmortem_summary(run) == ["Costs dominate.", "- trade less"]
