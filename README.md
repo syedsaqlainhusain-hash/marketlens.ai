@@ -115,6 +115,20 @@ python -m marketlens llm      # check
 On a 16 GB+ GPU, switch `llm.model` in config.yaml to a bigger open-weight model, served by vLLM or
 llama.cpp (same API).
 
+### Hosted free tier instead (Groq or OpenRouter)
+
+No GPU and Ollama too slow? The same client talks to any OpenAI-compatible API, so a free hosted tier
+of open-weight models works too. Copy `.env.example` to `.env` (gitignored) and fill it in:
+
+```ini
+MARKETLENS_LLM_URL=https://api.groq.com/openai/v1     # or https://openrouter.ai/api/v1
+MARKETLENS_LLM_MODEL=qwen/qwen3-32b                   # any model id from the provider's list
+MARKETLENS_LLM_KEY=...                                # from the provider's console; never commit it
+```
+
+`python -m marketlens llm` checks the connection. The key is read only from the environment, never
+from config files. Free tiers have rate limits and may log prompts; only market data is sent.
+
 ## Guard rails (by construction)
 
 * The RiskEngine has no LLM code. The LLM's explanation text is logged and never read back.
