@@ -1,5 +1,8 @@
 # MarketLens.ai
 
+[![Python tests](https://github.com/syedsaqlainhusain-hash/marketlens.ai/actions/workflows/python.yml/badge.svg)](https://github.com/syedsaqlainhusain-hash/marketlens.ai/actions/workflows/python.yml)
+[![Web app](https://github.com/syedsaqlainhusain-hash/marketlens.ai/actions/workflows/web.yml/badge.svg)](https://github.com/syedsaqlainhusain-hash/marketlens.ai/actions/workflows/web.yml)
+
 Trading from a *video* of the order book instead of price charts.
 
 MarketLens.ai turns the live limit order book into a heatmap video (price × time, brightness = resting size,
