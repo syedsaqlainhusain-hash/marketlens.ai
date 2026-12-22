@@ -1,8 +1,10 @@
 """Client for an open-weight LLM over the OpenAI-compatible API that Ollama,
 vLLM and llama.cpp's server expose locally, and that hosted free tiers (Groq,
-OpenRouter) expose too. A hosted API needs a key: it is read only from the
-MARKETLENS_LLM_KEY environment variable (or the gitignored .env), never from
-config files, so it cannot be committed.
+OpenRouter, Gemini) expose too. Text and image work can go to different
+endpoints (llm.vision_base_url), e.g. a fast text model on one provider and an
+image-reading model on another. Keys are read only from the environment
+(MARKETLENS_LLM_KEY, MARKETLENS_LLM_VISION_KEY) or the gitignored .env, never
+from config files, so they cannot be committed.
 
 Every call can fail (server down, model missing, bad JSON); callers always
 have a deterministic fallback, so the system keeps working without an LLM.
@@ -23,6 +25,12 @@ from pydantic import BaseModel, ValidationError
 from ..config import get
 
 log = logging.getLogger("marketlens.llm")
+
+try:  # use the Windows/macOS certificate store, so HTTPS works behind TLS-inspecting antivirus/proxies
+    import truststore
+    truststore.inject_into_ssl()
+except Exception:  # pragma: no cover - verification stays on either way
+    pass
 T = TypeVar("T", bound=BaseModel)
 
 _THINK = re.compile(r"<think>.*?</think>", re.S)
@@ -40,50 +48,62 @@ class LLM:
         self.reasoning_effort = get(cfg, "llm.reasoning_effort") or None
         key = os.environ.get("MARKETLENS_LLM_KEY", "").strip()
         self.headers = {"Authorization": f"Bearer {key}"} if key else {}
-        self._models: set[str] | None = None
-        self._checked = 0.0
+        self.vision_base_url = str(get(cfg, "llm.vision_base_url") or self.base_url).rstrip("/")
+        vkey = os.environ.get("MARKETLENS_LLM_VISION_KEY", "").strip()
+        if vkey:
+            self.vision_headers = {"Authorization": f"Bearer {vkey}"}
+        else:  # same server: same key; another server without its own key: none
+            self.vision_headers = self.headers if self.vision_base_url == self.base_url else {}
+        self._models: dict[str, tuple[set[str], float]] = {}
 
     # ------------------------------------------------------------------
-    def models(self) -> set[str]:
+    def _endpoint(self, vision: bool) -> tuple[str, dict]:
+        return (self.vision_base_url, self.vision_headers) if vision else (self.base_url, self.headers)
+
+    def models(self, vision: bool = False) -> set[str]:
         if not self.enabled:
             return set()
-        if self._models is not None and time.time() - self._checked < 60:
-            return self._models
+        url, headers = self._endpoint(vision)
+        cached = self._models.get(url)
+        if cached and time.time() - cached[1] < 60:
+            return cached[0]
         try:
-            r = httpx.get(f"{self.base_url}/models", headers=self.headers, timeout=5)
+            r = httpx.get(f"{url}/models", headers=headers, timeout=10)
             r.raise_for_status()
-            self._models = {m["id"] for m in r.json().get("data", [])}
+            # Gemini lists ids as "models/<name>"; callers use the bare name
+            ms = {m["id"].removeprefix("models/") for m in r.json().get("data", [])}
         except Exception:
-            self._models = set()
-        self._checked = time.time()
-        return self._models
+            ms = set()
+        self._models[url] = (ms, time.time())
+        return ms
 
-    def _has(self, name: str | None) -> bool:
+    def _has(self, name: str | None, vision: bool = False) -> bool:
         if not name:
             return False
-        ms = self.models()
+        ms = self.models(vision)
         return name in ms or f"{name}:latest" in ms or any(m.split(":")[0] == name for m in ms)
 
     def available(self, vision: bool = False) -> bool:
-        return self._has(self.vision_model if vision else self.model)
+        return self._has(self.vision_model if vision else self.model, vision)
 
     def status(self) -> str:
         if not self.enabled:
             return "disabled in config"
-        ms = self.models()
-        if not ms:
+        if not self.models():
             return f"no server at {self.base_url}"
         txt = f"{self.model}: {'ok' if self._has(self.model) else 'missing'}"
         if self.vision_model:
-            txt += f", {self.vision_model}: {'ok' if self._has(self.vision_model) else 'missing'}"
+            where = "" if self.vision_base_url == self.base_url else f" (at {self.vision_base_url})"
+            txt += f", {self.vision_model}{where}: {'ok' if self._has(self.vision_model, True) else 'missing'}"
         return txt
 
     # ------------------------------------------------------------------
     def chat(self, system: str, user: str, images: list[bytes] | None = None, json_mode: bool = False,
              vision: bool = False) -> str | None:
         model = self.vision_model if vision else self.model
-        if not self._has(model):
+        if not self._has(model, vision):
             return None
+        url, headers = self._endpoint(vision)
         content: list | str = user
         if images:
             content = [{"type": "text", "text": user}] + [
@@ -96,12 +116,10 @@ class LLM:
         if self.reasoning_effort:
             body["reasoning_effort"] = self.reasoning_effort
         try:
-            r = httpx.post(f"{self.base_url}/chat/completions", json=body, headers=self.headers,
-                           timeout=self.timeout)
+            r = httpx.post(f"{url}/chat/completions", json=body, headers=headers, timeout=self.timeout)
             if r.status_code == 400 and "reasoning_effort" in body:  # server without the option
                 body.pop("reasoning_effort")
-                r = httpx.post(f"{self.base_url}/chat/completions", json=body, headers=self.headers,
-                               timeout=self.timeout)
+                r = httpx.post(f"{url}/chat/completions", json=body, headers=headers, timeout=self.timeout)
             r.raise_for_status()
             text = r.json()["choices"][0]["message"]["content"] or ""
             return _THINK.sub("", text).strip()

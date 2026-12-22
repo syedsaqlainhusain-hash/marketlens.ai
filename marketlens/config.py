@@ -49,6 +49,7 @@ def load_config(path: str | Path | None = None, overrides: str | Path | None = O
     # deployment-level settings (docker-compose), never trading parameters
     for env, key in (("MARKETLENS_LLM_URL", "llm.base_url"), ("MARKETLENS_LLM_MODEL", "llm.model"),
                      ("MARKETLENS_LLM_VISION_MODEL", "llm.vision_model"),
+                     ("MARKETLENS_LLM_VISION_URL", "llm.vision_base_url"),
                      ("MARKETLENS_NTFY_URL", "notify.ntfy_url"), ("MARKETLENS_EXCHANGE", "exchange"),
                      ("MARKETLENS_SYMBOL", "symbol")):
         if os.environ.get(env):
