@@ -289,3 +289,21 @@ def test_llm_retries_overloaded_server(cfg, monkeypatch):
     llm.RETRY_WAIT_S = (0.0, 0.0)
     r = llm._post("http://x/v1", {}, {})
     assert r.status_code == 200 and len(calls) == 2
+
+
+def test_web_export_names_providers_without_leaking_keys(cfg, monkeypatch):
+    import json
+    from marketlens.web_export import _provider, llm_info
+    assert _provider("https://api.groq.com/openai/v1") == "Groq"
+    assert _provider("https://generativelanguage.googleapis.com/v1beta/openai") == "Gemini API"
+    assert _provider("http://localhost:11434/v1") == "Ollama (local)"
+    assert _provider("https://llm.example.org/v1") == "llm.example.org"
+    monkeypatch.setenv("MARKETLENS_LLM_KEY", "secret-text-key")
+    monkeypatch.setenv("MARKETLENS_LLM_VISION_KEY", "secret-vision-key")
+    c = deep_merge(cfg, {"llm": {"base_url": "https://api.groq.com/openai/v1", "model": "m1",
+                                 "vision_base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+                                 "vision_model": "m2"}})
+    info = llm_info(c)
+    assert info == {"text_model": "m1", "text_provider": "Groq", "vision_model": "m2", "vision_provider": "Gemini API"}
+    dumped = json.dumps(info)
+    assert "secret" not in dumped and "http" not in dumped
