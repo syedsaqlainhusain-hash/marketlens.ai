@@ -170,7 +170,7 @@ export default function LiveLens({ symbol = "BTCUSDT" }: { symbol?: string }) {
         </span>
         <span>Mid <b>{mid ? fmtPrice(mid) : "–"}</b></span>
         <span>Spread <b>{spread !== null ? `${spread.toFixed(3)} bps` : "–"}</b></span>
-        <span>Price bin <b>{binSize ? `$${binSize}` : "–"}</b></span>
+        <span>Price bin <b>{binSize ? `$${Number(binSize.toPrecision(2))}` : "–"}</b></span>
         <span className="muted small">Your browser connects to Binance directly. No account, no orders.</span>
       </div>
 
