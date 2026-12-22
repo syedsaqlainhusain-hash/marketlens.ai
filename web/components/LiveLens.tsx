@@ -27,7 +27,7 @@ const SCALE = 7;
 const LABELS = ["down", "flat", "up"] as const;
 const COLORS = ["var(--down)", "var(--flat)", "var(--up)"];
 
-export default function LiveLens({ symbol = "BTCUSDT" }: { symbol?: string }) {
+export default function LiveLens({ symbol = "BTCUSDT", paused = false }: { symbol?: string; paused?: boolean }) {
   const market = findMarket(symbol);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState<Status>("connecting");
@@ -42,6 +42,7 @@ export default function LiveLens({ symbol = "BTCUSDT" }: { symbol?: string }) {
   const [score, setScore] = useState<Score>({ n: 0, correct: 0, calls: 0, callsCorrect: 0, flatCorrect: 0 });
 
   useEffect(() => {
+    if (paused) return; // wait until the market is known: never open a connection we will drop
     let alive = true;
     let session: OrtTypes.InferenceSession | null = null;
     let ort: typeof OrtTypes | null = null;
@@ -154,7 +155,7 @@ export default function LiveLens({ symbol = "BTCUSDT" }: { symbol?: string }) {
       clearInterval(timer);
       book.stop();
     };
-  }, [market.symbol]);
+  }, [market.symbol, paused]);
 
   const T = spec ? spec.frames * spec.frame_width : 64;
   const edge = probs ? probs[2] - probs[0] : 0;
