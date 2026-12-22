@@ -81,12 +81,16 @@ profit. The fix is a bigger edge per trade, not a smaller fee: the backtest neve
 The Streamlit dashboard needs a long-running server and can approve changes, so it stays private.
 The public site is the Next.js app in `web/`, and it needs no server of its own:
 
-- **Live**: each visitor's browser opens Binance's public market-data WebSocket, builds the same
-  64 s heatmap clip as the Python code, draws it, finds pulled/absorbed walls, and runs the ConvLSTM
-  with ONNX Runtime Web (WASM). Every prediction is scored 30 s later against the real price.
-  No API keys, no account, no orders.
-- **Research**: model comparison, equity curves, Red Team verdict, Post-mortem frames and pending
-  proposals, exported from your local runs.
+- **Live**: pick a market (BTC, ETH, SOL, BNB or XRP against USDT). Each visitor's browser opens
+  Binance's public market-data WebSocket, builds the same 64 s heatmap clip as the Python code, draws it,
+  finds pulled/absorbed walls, and runs the ConvLSTM with ONNX Runtime Web (WASM). Every prediction is
+  scored 30 s later against the real price. No API keys, no account, no orders. The demo model was
+  trained on synthetic Bitcoin-like data, so expect it to be weak, and weaker still on other coins.
+- **Research**: model comparison, equity curves, what fees and order type do to the result, Red Team
+  verdict, Post-mortem frames and pending proposals, exported from your local runs.
+
+Markets live in `web/lib/markets.ts`. Forex is not offered: it has no public central order book, and
+free forex feeds give quotes, not depth.
 
 `web/tests/check-port.ts` checks that the TypeScript clip builder, detector and ONNX model match
 the Python/PyTorch originals on an exported fixture.
