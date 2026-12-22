@@ -110,17 +110,19 @@ def inspect_node(state: PMState, config: RunnableConfig) -> dict:
                          f"CV detector found: {summ}. In the image price is vertical (high at top), time runs "
                          "left to right, green = bids, red = asks, yellow/magenta = buy/sell trades, white = mid; "
                          "boxes mark walls (orange = pulled, cyan = absorbed, magenta = thin zone).")
-                review = None
+                review, source = None, "rules"
                 if use_vision:
                     ok, buf = cv2.imencode(".png", img)
                     review = llm.structured(FrameReview, "You are the Post-mortem agent. Look at the order-book "
                                             "heatmap that triggered a losing trade and explain why it lost.",
                                             facts, images=[buf.tobytes()] if ok else None, vision=True)
-                if review is None and llm.available():
+                    source = "llm-vision" if review else source
+                if review is None and llm.available():  # image model down: review from the facts only
                     review = llm.structured(FrameReview, "You are the Post-mortem agent. Explain why this trade "
                                             "lost, using only the facts given.", facts)
+                    source = "llm" if review else source
                 rec["review"] = review.model_dump() if review else _rule_review(rec)
-                rec["review_source"] = "llm-vision" if use_vision and review else ("llm" if review else "rules")
+                rec["review_source"] = source
             reviews.append(rec)
     return {"reviews": reviews}
 
