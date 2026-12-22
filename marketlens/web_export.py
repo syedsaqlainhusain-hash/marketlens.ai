@@ -14,6 +14,9 @@ LLM-written text is passed as plain strings; the React app renders it as text, n
 from __future__ import annotations
 
 import json
+import re
+import sqlite3
+from urllib.parse import urlparse
 import shutil
 import time
 from pathlib import Path
@@ -181,6 +184,79 @@ def cost_scenarios(cfg: dict, run_dir: Path) -> dict | None:
     return {"taker": taker, "maker": maker, "breakeven_fee_bps": breakeven}
 
 
+def _provider(url: str | None) -> str:
+    u = (url or "").lower()
+    for key, name in (("groq.com", "Groq"), ("generativelanguage.googleapis.com", "Gemini API"),
+                      ("openrouter.ai", "OpenRouter"), ("localhost", "Ollama (local)"), ("127.0.0.1", "Ollama (local)")):
+        if key in u:
+            return name
+    return urlparse(u).hostname or "unknown"
+
+
+def llm_info(cfg: dict) -> dict:
+    """Model names and provider names only: never URLs with credentials, never keys."""
+    text_url = get(cfg, "llm.base_url")
+    return {"text_model": get(cfg, "llm.model"), "text_provider": _provider(text_url),
+            "vision_model": get(cfg, "llm.vision_model"),
+            "vision_provider": _provider(get(cfg, "llm.vision_base_url") or text_url)}
+
+
+def _md_lines(md: str) -> list[str]:
+    """LLM markdown -> plain lines; '- ' marks a bullet. Rendered as text on the page, never as HTML."""
+    out = []
+    for line in md.splitlines():
+        t = re.sub(r"\*\*|__|`", "", line).strip()
+        if not t or t.startswith("#"):
+            continue
+        t = re.sub(r"^(\*|-|\d+\.)\s+", "- ", t)
+        out.append(t)
+    return out
+
+
+def postmortem_summary(run_dir: Path) -> list[str]:
+    p = run_dir / "postmortem.md"
+    if not p.exists():
+        return []
+    md = p.read_text(encoding="utf-8")
+    i = md.find("## Summary")
+    return _md_lines(md[i + len("## Summary"):].split("Proposals filed")[0]) if i >= 0 else []
+
+
+def paper_summary(cfg: dict) -> dict | None:
+    """The latest live paper-trading session: what the agent graph decided and what it would have earned."""
+    db = resolve(cfg["db_path"])
+    if not Path(db).exists():
+        return None
+    con = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True)
+    try:
+        row = con.execute("SELECT session FROM paper_decisions ORDER BY ts DESC LIMIT 1").fetchone()
+        if not row:
+            return None
+        session = row[0]
+        dec = con.execute("SELECT ts, regime, model_on FROM paper_decisions WHERE session=? ORDER BY ts",
+                          (session,)).fetchall()
+        fills = con.execute("SELECT ts, side, qty, price, fee, position_after, realized_pnl, reason, run_id "
+                            "FROM paper_fills WHERE session=? ORDER BY ts", (session,)).fetchall()
+    finally:
+        con.close()
+    disabled = set(get(cfg, "regime.disable_in", ["news"]) or [])
+    on = sum(1 for _, _, m in dec if m)
+    off_rules = sum(1 for _, r, m in dec if not m and r in disabled)
+    off_llm = sum(1 for _, r, m in dec if not m and r not in disabled and r not in ("-", "", None))
+    cum, equity, exits = 0.0, [], {}
+    for ts, side, qty, px, fee, pos_after, pnl, reason, run_id in fills:
+        cum += float(pnl)
+        equity.append([int(ts), round(cum, 4)])
+        if abs(pos_after) < 1e-12:
+            exits[reason] = exits.get(reason, 0) + 1
+    return {"session": session, "run": fills[0][8] if fills else None, "symbol": cfg.get("symbol"),
+            "start": int(dec[0][0]), "end": int(dec[-1][0]), "decisions": len(dec), "model_on": on,
+            "off_by_rules": off_rules, "off_by_llm": off_llm, "fills": len(fills),
+            "round_trips": sum(exits.values()), "exit_reasons": exits,
+            "fees": float(sum(f[4] for f in fills)), "realized_pnl": cum,
+            "order_size": float(get(cfg, "backtest.order_size", 0.01)), "equity": equity}
+
+
 def export_research(cfg: dict, out_data: Path, img: Path) -> dict:
     runs = list_runs(cfg)
     order = {"convlstm": 0, "deeplob": 1, "vit": 2}
@@ -220,10 +296,17 @@ def export_research(cfg: dict, out_data: Path, img: Path) -> dict:
             src = Path(r["png"])
             if src.exists():
                 shutil.copyfile(src, img / f"pm_{k:02d}.png")
+                src_kind = r.get("review_source")
+                model = r.get("reviewer_model") or {"llm-vision": get(cfg, "llm.vision_model"),
+                                                    "llm": get(cfg, "llm.model")}.get(src_kind)
                 cards.append({"img": f"/img/pm_{k:02d}.png", "side": r["side"], "pnl": r["pnl"],
                               "move_bps": r["fwd_move_bps"], "regime": r["regime"], "review": r.get("review", {}),
-                              "source": r.get("review_source"), "events": r["events"]})
-        postmortem = {"run": pm_runs[-1].name, "cards": cards,
+                              "source": src_kind, "model": model, "events": r["events"]})
+        n_src = {}
+        for r in L:
+            n_src[r.get("review_source") or "rules"] = n_src.get(r.get("review_source") or "rules", 0) + 1
+        postmortem = {"run": pm_runs[-1].name, "cards": cards, "review_counts": n_src,
+                      "summary": postmortem_summary(pm_runs[-1]),
                       "event_rates": {k: {"losers": rate(L, k), "winners": rate(W, k)}
                                       for k in ("pulled", "absorbed", "thin")}}
     try:
@@ -233,7 +316,7 @@ def export_research(cfg: dict, out_data: Path, img: Path) -> dict:
         props = []
     data = {"generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "models": models,
             "redteam": redteam, "postmortem": postmortem, "proposals": props, "frames": _frames(cfg, img),
-            "llm": get(cfg, "llm.model")}
+            "llm": get(cfg, "llm.model"), "llms": llm_info(cfg), "paper": paper_summary(cfg)}
     out_data.mkdir(parents=True, exist_ok=True)
     (out_data / "research.json").write_text(json.dumps(_clean(data)), encoding="utf-8")
     return data
