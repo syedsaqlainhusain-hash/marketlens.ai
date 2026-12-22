@@ -58,14 +58,14 @@ export default function EquityChart({ series, yLabel }: { series: Series[]; yLab
 
   return (
     <div className="chart" ref={box}>
-      <div className="chart-legend">
+      {series.length > 1 && <div className="chart-legend">
         {series.map((s) => (
           <span key={s.key}>
             <span className="sw" style={{ background: s.color }} />
             {s.name}
           </span>
         ))}
-      </div>
+      </div>}
       <svg viewBox={`0 0 ${W} ${H}`} onMouseMove={onMove} onMouseLeave={() => setHover(null)} role="img"
            aria-label={`${yLabel} over time`}>
         {ticksY.map((v) => (

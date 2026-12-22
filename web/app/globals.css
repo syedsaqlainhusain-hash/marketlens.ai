@@ -70,6 +70,7 @@ h3 { font-size: 16px; margin: 0 0 8px; }
 .step .n { color: var(--accent); font-weight: 700; font-size: 13px; letter-spacing: 0.05em; }
 
 /* research page */
+.agents { display: grid; grid-template-columns: 1.3fr 1fr; gap: 24px; margin: 6px 0 8px; font-size: 15px; }
 table { border-collapse: collapse; width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 15px; margin: 8px 0; }
 th, td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: left; }
 th { font-weight: 600; background: #f4f4f2; }
@@ -93,6 +94,7 @@ ul.plain li { background: var(--card); border: 1px solid var(--line); border-rad
 
 @media (max-width: 900px) {
   .livegrid { grid-template-columns: 1fr; }
+  .agents { grid-template-columns: 1fr; }
   .heat canvas { width: 100%; height: auto; aspect-ratio: 1; }
   .steps, .frames, .grid { grid-template-columns: 1fr 1fr; }
   h1 { font-size: 32px; }
