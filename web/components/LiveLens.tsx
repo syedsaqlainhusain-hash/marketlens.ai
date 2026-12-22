@@ -231,6 +231,12 @@ export default function LiveLens({ symbol = "BTCUSDT" }: { symbol?: string }) {
               Paper signal: <span className="signal">{signal}</span>{" "}
               <span className="muted small">(needs p(up) − p(down) beyond ±{spec?.entry_edge ?? 0.2})</span>
             </p>
+            {modelState === "error" && (
+              <p className="small" style={{ margin: "8px 0 0", color: "var(--bad)" }}>
+                This browser could not run the model (it needs WebAssembly). The heatmap and the wall detection
+                still work; try a recent Chrome, Edge, Firefox or Safari for predictions.
+              </p>
+            )}
           </div>
 
           <div className="card">
