@@ -37,7 +37,11 @@ h3 { font-size: 16px; margin: 0 0 8px; }
 .callout { background: #fff8e6; border: 1px solid #f2d48a; border-radius: 12px; padding: 14px 16px; margin: 14px 0; }
 
 /* live page */
-.picker { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px; }
+.pickers { display: flex; flex-wrap: wrap; gap: 6px 28px; margin: 4px 0 6px; }
+.picker { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.picker-label { font-size: 13px; color: var(--ink2); margin-right: 2px; }
+.picker .tracks { color: var(--ink2); font-size: 12px; }
+.picker button.on .tracks { color: #cfcfcf; }
 .picker button { font: inherit; font-size: 14px; padding: 5px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
 .picker button:hover { border-color: var(--accent); }
 .picker button.on { background: var(--ink); border-color: var(--ink); color: #fff; }

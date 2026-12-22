@@ -2,7 +2,12 @@
 
 import { useState } from "react";
 import LiveLens from "@/components/LiveLens";
-import { DEFAULT_MARKET, MARKETS } from "@/lib/markets";
+import { DEFAULT_MARKET, MARKETS, type Market } from "@/lib/markets";
+
+const GROUPS: { id: Market["group"]; label: string }[] = [
+  { id: "crypto", label: "Crypto" },
+  { id: "proxy", label: "Gold & forex (proxies)" },
+];
 
 /** Market picker above the live view. Switching markets starts a fresh session
  *  (new connection, empty heatmap, new scorecard), because a clip or a score
@@ -11,12 +16,19 @@ export default function LiveSection() {
   const [symbol, setSymbol] = useState(DEFAULT_MARKET.symbol);
   return (
     <>
-      <div className="picker" role="group" aria-label="Market">
-        {MARKETS.map((m) => (
-          <button key={m.symbol} type="button" aria-pressed={m.symbol === symbol}
-                  className={m.symbol === symbol ? "on" : ""} onClick={() => setSymbol(m.symbol)}>
-            {m.label}
-          </button>
+      <div className="pickers">
+        {GROUPS.map((g) => (
+          <div key={g.id} className="picker" role="group" aria-label={g.label}>
+            <span className="picker-label">{g.label}</span>
+            {MARKETS.filter((m) => m.group === g.id).map((m) => (
+              <button key={m.symbol} type="button" aria-pressed={m.symbol === symbol}
+                      className={m.symbol === symbol ? "on" : ""} onClick={() => setSymbol(m.symbol)}
+                      title={m.tracks ? `Tracks ${m.tracks}. ${m.note ?? ""}` : undefined}>
+                {m.label}
+                {m.tracks && <span className="tracks"> ≈ {m.tracks}</span>}
+              </button>
+            ))}
+          </div>
         ))}
       </div>
       <LiveLens key={symbol} symbol={symbol} />
