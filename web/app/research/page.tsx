@@ -25,6 +25,13 @@ const FEE_NOTE: Record<number, string> = {
 type Research = {
   generated: string;
   llm: string;
+  llms?: { text_model: string; text_provider: string; vision_model: string | null; vision_provider: string };
+  paper?: null | {
+    session: string; run: string | null; symbol: string; start: number; end: number;
+    decisions: number; model_on: number; off_by_rules: number; off_by_llm: number;
+    fills: number; round_trips: number; exit_reasons: Record<string, number>;
+    fees: number; realized_pnl: number; order_size: number; equity: [number, number][];
+  };
   models: {
     run: string; arch: string; name: string;
     test: { accuracy: Num; majority_baseline: Num; macro_f1: Num };
@@ -45,7 +52,9 @@ type Research = {
     run: string;
     event_rates: Record<string, { losers: number; winners: number }>;
     cards: { img: string; side: string; pnl: number; move_bps: number; regime: string; source: string;
-             review: { what_happened?: string; likely_cause?: string; pattern?: string } }[];
+             model?: string | null; review: { what_happened?: string; likely_cause?: string; pattern?: string } }[];
+    review_counts?: Record<string, number>;
+    summary?: string[];
   };
   proposals: { id: number; status: string; source: string; title: string; rationale: string }[];
   frames: { src: string; title: string; note: string }[];
@@ -57,8 +66,13 @@ export default function ResearchPage() {
     .filter((m) => m.equity.length)
     .map((m) => ({ key: m.arch, name: m.name, color: COLOR[m.arch] ?? "#666", points: m.equity }));
   const best = [...d.models].sort((a, b) => (b.backtest.gross_pnl ?? -1e9) - (a.backtest.gross_pnl ?? -1e9))[0];
-  const reviewer: Record<string, string> = {
-    "llm-vision": `${d.llm} looked at the frame`, llm: `${d.llm} (text only)`, rules: "rule-based fallback",
+  const reviewer = (source: string, model?: string | null) =>
+    source === "llm-vision" ? `${model ?? "vision LLM"}, looking at the frame`
+      : source === "llm" ? `${model ?? "LLM"}, from the trade facts only (image model unavailable)`
+        : "rule-based fallback (no LLM answered)";
+  const EXIT: Record<string, string> = {
+    signal_flip: "model changed its mind", time: "30 s holding time up", session_end: "session ended",
+    kill_switch: "kill switch",
   };
 
   return (
@@ -68,6 +82,29 @@ export default function ResearchPage() {
         How the vision models did, how the Red Team agent tried to break them, and what the Post-mortem agent found in
         the frames behind losing trades. Snapshot exported {d.generated.slice(0, 10)}.
       </p>
+      {d.llms && (
+        <div className="card agents">
+          <div>
+            <h3>The agents</h3>
+            Regime, Risk, Execution, Red Team and Post-mortem, built with LangGraph. They run on the operator&apos;s
+            machine; this page shows their latest results. They can only propose changes: a human approves every one,
+            and the risk rules are code the LLMs cannot override.
+          </div>
+          <div>
+            <h3>The models behind them</h3>
+            <span className="tag">text</span>{d.llms.text_model} <span className="muted">via {d.llms.text_provider}</span>
+            <br />
+            {d.llms.vision_model && (
+              <>
+                <span className="tag">images</span>{d.llms.vision_model}{" "}
+                <span className="muted">via {d.llms.vision_provider}</span>
+                <br />
+              </>
+            )}
+            <span className="small muted">Open-weight models on free API tiers. Only market data is sent to them.</span>
+          </div>
+        </div>
+      )}
 
       <h2>Liquidity events, labelled by computer vision</h2>
       <div className="frames">
@@ -183,7 +220,8 @@ export default function ResearchPage() {
           <h2>Red Team: trying to break the model</h2>
           <p className="sub">
             Flash crash, pump, a storm of fake spoof walls, choppy and illiquid markets, and the worst hour of real
-            recorded data. Pass or fail is decided by code, not by the LLM.
+            recorded data, plus scenarios the LLM designs itself within fixed limits. Pass or fail is decided by
+            code, not by the LLM.
           </p>
           <p>
             Model under test: <b>{d.redteam.run}</b>
@@ -201,7 +239,11 @@ export default function ResearchPage() {
             <tbody>
               {d.redteam.results.filter((r) => !r.error).map((r) => (
                 <tr key={r.scenario}>
-                  <td>{r.scenario.replaceAll("_", " ")}</td>
+                  <td>
+                    {r.scenario.startsWith("llm_")
+                      ? <>{r.scenario.slice(4).replace(/_\d+$/, "").replaceAll("_", " ")} <span className="tag">designed by the LLM</span></>
+                      : r.scenario.replaceAll("_", " ")}
+                  </td>
                   <td className="n">{r.trades ?? "–"}</td>
                   <td className={`n ${sign(r.net_pnl)}`}>{f2(r.net_pnl)}</td>
                   <td className="n">{f2(r.max_drawdown)}</td>
@@ -225,9 +267,17 @@ export default function ResearchPage() {
           <h2>Post-mortem: why did it lose?</h2>
           <p className="sub">
             For each losing trade the Post-mortem agent rebuilds the exact frame the model saw, marks liquidity events
-            with computer vision, and has a local vision LLM explain the loss. Small models can sound sure and still be
+            with computer vision, and has a vision LLM explain the loss from the image. LLMs can sound sure and still be
             wrong: these notes are leads for a human, not conclusions.
           </p>
+          {d.postmortem.review_counts && (
+            <p className="small">
+              Of the {Object.values(d.postmortem.review_counts).reduce((a, b) => a + b, 0)} losing trades reviewed:{" "}
+              {d.postmortem.review_counts["llm-vision"] ?? 0} by the vision model looking at the frame,{" "}
+              {d.postmortem.review_counts["llm"] ?? 0} by the text model from the facts only (the image model was
+              busy), {d.postmortem.review_counts["rules"] ?? 0} by the rule-based fallback.
+            </p>
+          )}
           <table style={{ width: "auto", minWidth: 420 }}>
             <thead><tr><th>Event in the frame</th><th className="n">Losing trades</th><th className="n">Winning trades</th></tr></thead>
             <tbody>
@@ -247,11 +297,55 @@ export default function ResearchPage() {
                   {c.review.pattern && <span className="tag">{c.review.pattern}</span>}
                   {c.review.what_happened}
                   <br />
-                  <span className="small muted">{c.review.likely_cause} Reviewed by: {reviewer[c.source] ?? c.source}.</span>
+                  <span className="small muted">{c.review.likely_cause}{c.review.likely_cause && !/[.!?]$/.test(c.review.likely_cause.trim()) ? "." : ""}{" "}
+                    Reviewed by: {reviewer(c.source, c.model)}.</span>
                 </figcaption>
               </figure>
             ))}
           </div>
+          {d.postmortem.summary && d.postmortem.summary.length > 0 && (
+            <div className="card" style={{ marginTop: 16 }}>
+              <h3>The Post-mortem agent&apos;s summary {d.llms && <span className="muted small">({d.llms.text_model})</span>}</h3>
+              {d.postmortem.summary.map((line, i) =>
+                line.startsWith("- ")
+                  ? <div key={i} className="small" style={{ paddingLeft: 16 }}>• {line.slice(2)}</div>
+                  : <p key={i} className="small" style={{ margin: "8px 0 4px" }}>{line}</p>)}
+            </div>
+          )}
+        </>
+      )}
+
+      {d.paper && (
+        <>
+          <h2>Live paper trading: the agents on the real market</h2>
+          <p className="sub">
+            {Math.round((d.paper.end - d.paper.start) / 60000)} minutes on live {d.paper.symbol} with {d.paper.run}.
+            Every 5 seconds the agent graph ran Regime → model → Risk → Execution, with simulated fills on the real
+            order book. No real orders, no account.
+          </p>
+          <div className="kpis" style={{ maxWidth: 760 }}>
+            <div className="card kpi"><div className={`v ${sign(d.paper.realized_pnl)}`}>{f2(d.paper.realized_pnl)}</div>
+              <div className="l">USDT result ({d.paper.order_size} BTC per trade)</div></div>
+            <div className="card kpi"><div className="v">{d.paper.round_trips}</div><div className="l">round trips</div></div>
+            <div className="card kpi"><div className="v">{f2(d.paper.fees)}</div><div className="l">USDT paid in fees</div></div>
+          </div>
+          {d.paper.equity.length > 1 && (
+            <EquityChart series={[{ key: "paper", name: "Paper session", color: COLOR.convlstm, points: d.paper.equity }]}
+                         yLabel="USDT after fees (UTC time)" />
+          )}
+          <table style={{ width: "auto", minWidth: 520 }}>
+            <thead><tr><th>Of {d.paper.decisions} decisions</th><th className="n">Count</th></tr></thead>
+            <tbody>
+              <tr><td>model allowed to trade</td><td className="n">{d.paper.model_on}</td></tr>
+              <tr><td>model switched off by the rules (news-like volatility)</td><td className="n">{d.paper.off_by_rules}</td></tr>
+              <tr><td>model switched off by the Regime agent (LLM judgement)</td><td className="n">{d.paper.off_by_llm}</td></tr>
+            </tbody>
+          </table>
+          <p className="small muted">
+            Why trades closed:{" "}
+            {Object.entries(d.paper.exit_reasons).map(([k, v]) => `${EXIT[k] ?? k} ${v}×`).join(", ")}. The LLM can
+            only switch the model off, never on. Fees were {f2(d.paper.fees)} of the {f2(-d.paper.realized_pnl)} lost.
+          </p>
         </>
       )}
 
