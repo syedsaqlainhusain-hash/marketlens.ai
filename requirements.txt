@@ -13,3 +13,7 @@ opencv-python-headless
 streamlit
 plotly
 pytest
+# export-web: PyTorch -> ONNX for the browser model, checked with onnxruntime
+onnx
+onnxscript
+onnxruntime
