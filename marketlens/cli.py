@@ -275,6 +275,10 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--fresh", action="store_true")
 
     a = ap.parse_args(argv)
+    # LLM replies contain characters the Windows console code page cannot print (e.g. non-breaking hyphens)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     _setup_logging(a.verbose)
     cfg = load_config(a.config)
     handlers = {"record": cmd_record, "synth": cmd_synth, "events": cmd_events, "render": cmd_render,
