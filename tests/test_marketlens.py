@@ -337,3 +337,25 @@ def test_web_export_summarises_the_latest_paper_session(cfg):
     assert p["round_trips"] == 1 and p["exit_reasons"] == {"time": 1}
     assert p["realized_pnl"] == pytest.approx(-0.09) and p["fees"] == pytest.approx(0.10)
     assert p["equity"] == [[2000, -0.05], [7000, -0.09]]
+
+
+def test_refresh_push_commits_only_website_data(tmp_path, monkeypatch):
+    import subprocess
+    from marketlens import refresh
+    repo = tmp_path / "repo"
+    (repo / "web" / "public").mkdir(parents=True)
+    git = lambda *a: subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True)  # noqa: E731
+    git("init", "-q")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "test")
+    git("config", "commit.gpgsign", "false")
+    (repo / "web" / "public" / "data.json").write_text("{}", encoding="utf-8")
+    (repo / "secret.txt").write_text("staged but unrelated", encoding="utf-8")
+    git("add", "secret.txt")
+    monkeypatch.setattr(refresh, "ROOT", repo)
+    with pytest.raises(SystemExit, match="push failed"):  # no remote in the test repo
+        refresh.push_public("Refresh website data")
+    files = git("show", "--name-only", "--format=", "HEAD").stdout.split()
+    assert files == ["web/public/data.json"]
+    assert "secret.txt" in git("diff", "--cached", "--name-only").stdout  # still staged, not committed
+    assert refresh.push_public("again") == "website data unchanged: nothing to push"
