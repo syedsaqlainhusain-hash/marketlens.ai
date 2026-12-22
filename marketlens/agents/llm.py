@@ -116,16 +116,29 @@ class LLM:
         if self.reasoning_effort:
             body["reasoning_effort"] = self.reasoning_effort
         try:
-            r = httpx.post(f"{url}/chat/completions", json=body, headers=headers, timeout=self.timeout)
+            r = self._post(url, headers, body)
             if r.status_code == 400 and "reasoning_effort" in body:  # server without the option
                 body.pop("reasoning_effort")
-                r = httpx.post(f"{url}/chat/completions", json=body, headers=headers, timeout=self.timeout)
+                r = self._post(url, headers, body)
             r.raise_for_status()
             text = r.json()["choices"][0]["message"]["content"] or ""
             return _THINK.sub("", text).strip()
         except Exception as e:
             log.warning("LLM call failed: %s", e)
             return None
+
+    RETRY_STATUS = (429, 500, 502, 503, 504)  # rate limit / overloaded: worth another try
+    RETRY_WAIT_S = (2.0, 6.0)
+
+    def _post(self, url: str, headers: dict, body: dict) -> httpx.Response:
+        r = httpx.post(f"{url}/chat/completions", json=body, headers=headers, timeout=self.timeout)
+        for wait in self.RETRY_WAIT_S:
+            if r.status_code not in self.RETRY_STATUS:
+                break
+            retry_after = r.headers.get("retry-after", "")
+            time.sleep(min(float(retry_after), 30.0) if retry_after.replace(".", "", 1).isdigit() else wait)
+            r = httpx.post(f"{url}/chat/completions", json=body, headers=headers, timeout=self.timeout)
+        return r
 
     def structured(self, schema: type[T], system: str, user: str, images: list[bytes] | None = None,
                    vision: bool = False) -> T | None:

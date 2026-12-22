@@ -272,3 +272,20 @@ def test_llm_vision_endpoint_uses_its_own_key(cfg, monkeypatch):
     monkeypatch.setenv("MARKETLENS_LLM_VISION_KEY", "vision-key")
     assert LLM(c)._endpoint(True)[1] == {"Authorization": "Bearer vision-key"}
     assert LLM(c)._endpoint(False)[1] == {"Authorization": "Bearer text-key"}
+
+
+def test_llm_retries_overloaded_server(cfg, monkeypatch):
+    import httpx
+    from marketlens.agents.llm import LLM
+    calls = []
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        calls.append(url)
+        code = 503 if len(calls) == 1 else 200
+        return httpx.Response(code, json={"choices": [{"message": {"content": "ok"}}]},
+                              request=httpx.Request("POST", url))
+    monkeypatch.setattr(httpx, "post", fake_post)
+    llm = LLM(cfg)
+    llm.RETRY_WAIT_S = (0.0, 0.0)
+    r = llm._post("http://x/v1", {}, {})
+    assert r.status_code == 200 and len(calls) == 2
