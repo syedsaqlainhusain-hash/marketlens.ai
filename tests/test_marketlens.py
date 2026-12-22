@@ -29,6 +29,9 @@ def cfg(tmp_path):
     c["runs_dir"] = str(tmp_path / "runs")
     c["risk"]["kill_switch_file"] = str(tmp_path / "KILL")
     c["llm"]["enabled"] = False
+    # tests never depend on the operator's .env endpoints
+    c["llm"]["base_url"] = "http://localhost:11434/v1"
+    c["llm"].pop("vision_base_url", None)
     return c
 
 
@@ -255,3 +258,17 @@ def test_maker_execution_charges_maker_fees_and_reports_fills(sim, cfg):
     assert m["net_pnl"] == pytest.approx(m["gross_pnl"] - m["fees"], rel=1e-6)
     # cheaper than taker on every fill: at most 2 bps (maker) + 5 bps (taker fallback) per round trip
     assert m["avg_cost_bps"] <= 7.0 + 1e-6
+
+
+def test_llm_vision_endpoint_uses_its_own_key(cfg, monkeypatch):
+    from marketlens.agents.llm import LLM
+    monkeypatch.setenv("MARKETLENS_LLM_KEY", "text-key")
+    monkeypatch.delenv("MARKETLENS_LLM_VISION_KEY", raising=False)
+    same = LLM(cfg)  # no separate vision server: reuse the text key
+    assert same._endpoint(True) == (same.base_url, {"Authorization": "Bearer text-key"})
+    c = deep_merge(cfg, {"llm": {"vision_base_url": "https://vision.example/v1/"}})
+    other = LLM(c)  # another server and no key of its own: never leak the text key to it
+    assert other._endpoint(True) == ("https://vision.example/v1", {})
+    monkeypatch.setenv("MARKETLENS_LLM_VISION_KEY", "vision-key")
+    assert LLM(c)._endpoint(True)[1] == {"Authorization": "Bearer vision-key"}
+    assert LLM(c)._endpoint(False)[1] == {"Authorization": "Bearer text-key"}
