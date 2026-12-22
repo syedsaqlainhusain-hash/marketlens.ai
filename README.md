@@ -60,6 +60,7 @@ python -m marketlens record                               # 24/7, writes data/ra
 python -m marketlens events --data data/raw/binance_BTCUSDT   # label pulled / absorbed walls
 python -m marketlens train --data data/raw/binance_BTCUSDT --arch convlstm
 python -m marketlens backtest --run latest                # untouched test split, with fees + slippage
+python -m marketlens backtest --run latest --execution maker   # what-if: limit orders (fill on trade-through)
 python -m marketlens compare                              # beat DeepLOB or don't ship
 python -m marketlens redteam --run latest                 # stress tests; files a promotion proposal if it passes
 python -m marketlens postmortem --run latest              # losing trades vs their frames -> proposals
@@ -68,6 +69,12 @@ python -m marketlens approve 3                            # you decide
 python -m marketlens paper --minutes 60                   # live paper trading with the promoted model
 python -m marketlens kill on                              # manual kill switch (also in the dashboard)
 ```
+
+Why the backtests lose money: the fee is small (0.05% per side as a futures taker), but the move the model
+catches is just as small. `export-web` replays the saved test signals at other fee levels and puts the
+table on the Research page, with the break-even fee (about 0.025% per side for the demo ConvLSTM).
+Limit orders pay less but only fill when price trades through them, so they also give up part of the gross
+profit. The fix is a bigger edge per trade, not a smaller fee: the backtest never assumes fees you cannot get.
 
 ## Public web app (Vercel)
 
