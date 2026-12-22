@@ -319,3 +319,21 @@ def test_web_export_turns_llm_markdown_into_plain_lines(tmp_path):
     (run / "postmortem.md").write_text("# PM\n## Summary\nCosts dominate.\n* trade less\n\nProposals filed for approval: [1]\n",
                                        encoding="utf-8")
     assert postmortem_summary(run) == ["Costs dominate.", "- trade less"]
+
+
+def test_web_export_summarises_the_latest_paper_session(cfg):
+    from marketlens.web_export import paper_summary
+    assert paper_summary(cfg) is None  # no database yet
+    dec = [(1000, "s1", "choppy", 1), (6000, "s1", "news", 0), (11000, "s1", "choppy", 0), (16000, "s1", "-", 0)]
+    fills = [(2000, "s1", "r", 1, 0.01, 100.0, 0.05, 0.01, -0.05, "model"),
+             (7000, "s1", "r", -1, 0.01, 101.0, 0.05, 0.0, -0.04, "time")]
+    with approvals.connect(cfg) as con:
+        con.executemany("INSERT INTO paper_decisions (ts, session, regime, model_on) VALUES (?,?,?,?)", dec)
+        con.executemany("INSERT INTO paper_fills (ts, session, run_id, side, qty, price, fee, position_after,"
+                        " realized_pnl, reason) VALUES (?,?,?,?,?,?,?,?,?,?)", fills)
+    p = paper_summary(cfg)
+    assert p["session"] == "s1" and p["decisions"] == 4 and p["model_on"] == 1
+    assert p["off_by_rules"] == 1 and p["off_by_llm"] == 1  # news = rules; choppy but off = the Regime LLM
+    assert p["round_trips"] == 1 and p["exit_reasons"] == {"time": 1}
+    assert p["realized_pnl"] == pytest.approx(-0.09) and p["fees"] == pytest.approx(0.10)
+    assert p["equity"] == [[2000, -0.05], [7000, -0.09]]
