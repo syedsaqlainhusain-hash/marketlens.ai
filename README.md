@@ -106,7 +106,7 @@ git add web; git commit -m "Update web snapshot"; git push
 
 Deploy once: on vercel.com choose **Add New → Project**, import this GitHub repo, set
 **Root Directory** to `web` (the Next.js preset is detected) and press **Deploy**. Every push to
-`main` then redeploys. Needs Node 20+. The page's CSP only allows connections to
+`main` then redeploys. Node 22 is pinned in `web/package.json`; no environment variables are needed. The page's CSP only allows connections to
 `data-api.binance.vision` and `data-stream.binance.vision`.
 
 ## Local LLM (optional, recommended)
