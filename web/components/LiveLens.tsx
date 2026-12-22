@@ -173,6 +173,13 @@ export default function LiveLens({ symbol = "BTCUSDT" }: { symbol?: string }) {
         <span>Price bin <b>{binSize ? `$${Number(binSize.toPrecision(2))}` : "–"}</b></span>
         <span className="muted small">Your browser connects to Binance directly. No account, no orders.</span>
       </div>
+      {market.tracks && (
+        <div className="callout small" style={{ marginTop: 0 }}>
+          <b>{market.label} tracks {market.tracks}.</b> {market.note}. The price follows the real market, but this
+          order book belongs to crypto-exchange traders and is far smaller than the real {market.tracks} market.
+          It trades around the clock, even when the real market is closed at weekends.
+        </div>
+      )}
 
       <div className="livegrid">
         <div>
